@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { realSizeRect, toggleRealSize } from './realSize';
+import { fitInViewport, realSizeRect, toggleRealSize } from './realSize';
 
 describe('realSizeRect', () => {
   it('is native/z and keeps the centre', () => {
@@ -32,5 +32,21 @@ describe('toggleRealSize', () => {
     const real = realSizeRect(cur, 1000, 500, 1);
     expect(toggleRealSize(real, prev, 1000, 500, 2).action).toBe('real');
     expect(toggleRealSize({ ...real, w: real.w + 2 }, prev, 1000, 500, 1).action).toBe('real');
+  });
+});
+
+describe('fitInViewport', () => {
+  const vp = { x: 0, y: 0, w: 1000, h: 500 };
+  it('fits a tall page into 90% of the height, centred', () => {
+    const r = fitInViewport(0.5, vp);
+    expect(r.h).toBeCloseTo(450);
+    expect(r.w).toBeCloseTo(225);
+    expect(r.x + r.w / 2).toBeCloseTo(500);
+    expect(r.y + r.h / 2).toBeCloseTo(250);
+  });
+  it('fits a wide page into 90% of the width', () => {
+    const r = fitInViewport(4, vp);
+    expect(r.w).toBeCloseTo(900);
+    expect(r.h).toBeCloseTo(225);
   });
 });

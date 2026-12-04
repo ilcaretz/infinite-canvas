@@ -1,7 +1,8 @@
 // Item kinds. image/video render media; audio/document/file render as cards (audio + documents get real
 // previews in step 4).
-// `text` and `group` have no media: their style lives in `props` (TextProps / GroupProps).
-export type ItemKind = 'image' | 'video' | 'audio' | 'document' | 'file' | 'text' | 'group';
+// `text`, `group` and `draw` have no media: their style lives in `props` (TextProps / GroupProps / DrawProps).
+// A `document` with props.page = n is one page of a PDF (shares the PDF's mediaId).
+export type ItemKind = 'image' | 'video' | 'audio' | 'document' | 'file' | 'text' | 'group' | 'draw';
 export type MediaStatus = 'processing' | 'ready' | 'failed';
 
 export interface Item {
@@ -39,7 +40,7 @@ export interface Item {
   pages?: number | null;
   /** First ~20 lines of a text / script document (card preview); null for everything else. */
   textPreview?: string | null;
-  /** Style of a `text` / `group` item (see textLogic / groupLogic); undefined for media items. */
+  /** Style of a `text` / `group` / `draw` item (see textLogic / groupLogic / drawLogic), or { page } of a PDF page item; undefined for media items. */
   props?: unknown;
 }
 

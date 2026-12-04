@@ -65,4 +65,22 @@ describe('BoardStore undo/redo', () => {
     s.undo();
     expect(s.getState().items.a).toBeUndefined();
   });
+
+  it('replaceItems removes and adds in one undo step', () => {
+    const s = new BoardStore();
+    s.addItems([mk('a'), mk('keep', 500)]);
+    s.replaceItems(['a', 'ghost'], [mk('g'), mk('p1', 10)], 'expand', ['g']);
+    const st = s.getState();
+    expect(Object.keys(st.items).sort()).toEqual(['g', 'keep', 'p1']);
+    expect(st.items.g.z).toBeGreaterThan(st.items.keep.z);
+    expect(st.items.p1.z).toBeGreaterThan(st.items.g.z);
+    expect([...st.selection]).toEqual(['g']);
+    s.undo();
+    expect(Object.keys(s.getState().items).sort()).toEqual(['a', 'keep']);
+    s.redo();
+    expect(Object.keys(s.getState().items).sort()).toEqual(['g', 'keep', 'p1']);
+    s.undo();
+    s.undo();
+    expect(Object.keys(s.getState().items)).toHaveLength(0);
+  });
 });

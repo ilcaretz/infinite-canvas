@@ -21,7 +21,13 @@ import {
   type Camera, type Handle, type Rect, type Vec,
 } from './geometry';
 import { ItemView } from './ItemView';
-import { toggleRealSize } from './realSize';
+import { fitInViewport, realSizeRect } from './realSize';
+import { DrawBar, type DrawToolId } from './DrawBar';
+import {
+  DRAW_COLORS, DRAW_SCREEN_WIDTH, addPoint, drawProps, eraserHits, flatten, smoothPath, strokeToItem,
+} from './drawLogic';
+import { expandPdf } from './pdfExpand';
+import { isExpandablePdf, pageNo } from './pdfLogic';
 import { boardStore } from './store';
 import { TopBar } from './TopBar';
 import type { Item } from './types';
@@ -48,13 +54,15 @@ const HANDLE_CURSOR: Record<Handle, string> = {
 const lodOf = (px: number): 0 | 1 | 2 => (px >= 600 ? 2 : px >= 450 ? 1 : 0);
 const CLICK_SLOP = 3; // screen px before a press becomes a drag
 const MAX_GHOSTS = 60;
-/** Previous rect per item, remembered by the double-click real-size toggle (client memory only). */
-const prevRects = new Map<string, { x: number; y: number; w: number; h: number }>();
+/** Rect + z of every "opened" item (double-click) before it was opened, to restore it exactly (client memory only). */
+const openRects = new Map<string, { x: number; y: number; w: number; h: number; z: number }>();
 
 type Drag =
   | { type: 'pan'; pointerId: number; start: Vec; camX: number; camY: number }
   | { type: 'move'; pointerId: number; start: Vec; before: Record<string, Item>; moved: boolean; collapseTo: string | null; videoId: string | null }
   | { type: 'marquee'; pointerId: number; start: Vec; base: Set<string>; additive: boolean; moved: boolean }
+  | { type: 'erase'; pointerId: number; last: Vec; hit: Set<string> }
+  | { type: 'draw'; pointerId: number; pts: Vec[]; color: string; width: number }
   | { type: 'resize'; pointerId: number; handle: Handle; start: Vec; box: Rect; before: Record<string, Item> };
 
 interface MenuState { x: number; y: number; itemId: string | null; world: Vec }
@@ -179,6 +187,13 @@ export default function App() {
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [drop, setDrop] = useState<{ count: number; at: Vec } | null>(null);
+  const [drawTool, setDrawTool] = useState<DrawToolId | null>(null);
+  const [drawColor, setDrawColor] = useState<string>(DRAW_COLORS[0].value);
+  const drawToolRef = useRef<DrawToolId | null>(null);
+  drawToolRef.current = drawTool;
+  const [erased, setErased] = useState<ReadonlySet<string>>(new Set()); // strokes hidden while the eraser drags
+  const [livePath, setLivePath] = useState<{ d: string; color: string } | null>(null);
+  const [, setOpenVer] = useState(0); // bumped whenever openRects changes (ItemView gets `opened`)
   const [infoOpen, setInfoOpen] = useState(false);
   const infoOpenRef = useRef(false);
   infoOpenRef.current = infoOpen;
@@ -360,7 +375,7 @@ export default function App() {
     const copies: Item[] = [];
     for (const id of st.selection) {
       const it = st.items[id];
-      if (!it || (it.kind !== 'text' && it.kind !== 'group' && !it.mediaId)) continue;
+      if (!it || (it.kind !== 'text' && it.kind !== 'group' && it.kind !== 'draw' && !it.mediaId)) continue;
       copies.push({ ...it, id: newId(), x: it.x + 24, y: it.y + 24, version: 1, updatedAt: Date.now() });
     }
     boardStore.addItems(copies);
@@ -382,6 +397,7 @@ export default function App() {
         }
       } else if (e.key === 'Escape') {
         if (menuRef.current) setMenu(null);
+        else if (drawToolRef.current) setDrawTool(null);
         else if (infoOpenRef.current) setInfoOpen(false);
         else boardStore.clearSelection();
       } else if (ctrl && !e.altKey && !e.shiftKey && k === 'd') {
@@ -491,7 +507,33 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', onDown, true);
   }, [menu]);
 
+  // Forget the saved rect of an "opened" item that no longer exists.
+  useEffect(() => {
+    let changed = false;
+    for (const id of [...openRects.keys()]) {
+      if (!state.items[id]) {
+        openRects.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) setOpenVer((v) => v + 1);
+  }, [state.items]);
+
   // ---- pointer interaction -------------------------------------------------------------
+  const eraseAlong = (d: Extract<Drag, { type: 'erase' }>, to: Vec) => {
+    const r = 8 / camRef.current.z;
+    let added = false;
+    for (const it of Object.values(boardStore.getState().items)) {
+      if (it.kind !== 'draw' || d.hit.has(it.id)) continue;
+      if (eraserHits(it, d.last, to, r)) {
+        d.hit.add(it.id);
+        added = true;
+      }
+    }
+    d.last = to;
+    if (added) setErased(new Set(d.hit));
+  };
+
   const onPointerDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (dragRef.current) return;
     if ((e.target as HTMLElement).closest('[data-nodrag]')) return; // buttons inside items (retry, download...)
@@ -520,6 +562,24 @@ export default function App() {
       const box = boundsOf(Object.values(before));
       if (!box) return;
       dragRef.current = { type: 'resize', pointerId: e.pointerId, handle, start: p, box, before };
+      root.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Pen on: draw anywhere (over items too) instead of select / move.
+    if (drawToolRef.current === 'pen') {
+      const cam = camRef.current;
+      dragRef.current = { type: 'draw', pointerId: e.pointerId, pts: [screenToWorld(p, cam)], color: drawColor, width: DRAW_SCREEN_WIDTH / cam.z };
+      root.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    // Eraser on: whole 'draw' strokes within 8 screen px of the pointer path go away (one undo step on release).
+    if (drawToolRef.current === 'eraser') {
+      const w = screenToWorld(p, camRef.current);
+      const d: Drag = { type: 'erase', pointerId: e.pointerId, last: w, hit: new Set() };
+      eraseAlong(d, w);
+      dragRef.current = d;
       root.setPointerCapture(e.pointerId);
       return;
     }
@@ -571,6 +631,17 @@ export default function App() {
         const patches: Record<string, Partial<Item>> = {};
         for (const id in d.before) patches[id] = { x: d.before[id].x + dx, y: d.before[id].y + dy };
         boardStore.transientPatch(patches);
+        break;
+      }
+      case 'erase':
+        eraseAlong(d, screenToWorld(p, cam));
+        break;
+      case 'draw': {
+        const before = d.pts.length;
+        d.pts = addPoint(d.pts, screenToWorld(p, cam), 1.5 / cam.z); // min step is in screen px
+        if (d.pts.length !== before) {
+          setLivePath({ d: smoothPath(flatten(d.pts.map((q) => ({ x: q.x * cam.z + cam.x, y: q.y * cam.z + cam.y })))), color: d.color });
+        }
         break;
       }
       case 'resize': {
@@ -631,7 +702,20 @@ export default function App() {
         if (d.videoId) videoGate.click(d.videoId);
       }
     } else if (d.type === 'resize') boardStore.commit('resize', d.before);
-    else if (d.type === 'marquee') {
+    else if (d.type === 'erase') {
+      setErased(new Set());
+      boardStore.deleteItems(d.hit);
+    } else if (d.type === 'draw') {
+      setLivePath(null);
+      const s = strokeToItem(d.pts, d.color, d.width);
+      if (s) {
+        boardStore.addItems([{
+          id: newId(), kind: 'draw', x: s.rect.x, y: s.rect.y, w: s.rect.w, h: s.rect.h, z: 0, version: 1, updatedAt: Date.now(),
+          name: 'Drawing', ext: '', mime: '', sizeBytes: 0, src: null, durationMs: null, props: s.props,
+        }], false); // scribbling: no selection box around each new stroke
+        boardStore.clearSelection();
+      }
+    } else if (d.type === 'marquee') {
       setMarquee(null);
       if (!d.moved && !d.additive) boardStore.clearSelection();
     }
@@ -648,19 +732,46 @@ export default function App() {
     setMenu({ x: e.clientX, y: e.clientY, itemId, world: screenToWorld(p, camRef.current) });
   };
 
+  /** z that puts an item above every non-group item (groups always render behind). */
+  const frontZ = (exceptId?: string) => {
+    let m = 0;
+    for (const o of Object.values(boardStore.getState().items)) if (o.kind !== 'group' && o.id !== exceptId) m = Math.max(m, o.z);
+    return m + 1;
+  };
+
+  /** "Open" toggle: restore the exact saved rect + z, else enlarge to real size (image / video) or page size (PDF page) and bring to front. */
+  const toggleOpen = (it: Item, target: Rect | null) => {
+    const before = boardStore.snapshot([it.id]);
+    boardStore.setSelection([it.id]);
+    const saved = openRects.get(it.id);
+    if (saved) {
+      openRects.delete(it.id);
+      boardStore.transientPatch({ [it.id]: saved });
+    } else {
+      if (!target) return;
+      openRects.set(it.id, { x: it.x, y: it.y, w: it.w, h: it.h, z: it.z });
+      boardStore.transientPatch({ [it.id]: { ...target, z: frontZ() } });
+    }
+    boardStore.commit('resize', before);
+    setOpenVer((v) => v + 1);
+  };
+
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (drawToolRef.current) return; // pen on: no double-click actions
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    if ((e.target as HTMLElement).closest('.vscrub') || hit?.closest('.vscrub')) return; // video scrub bar
     let el = (e.target as HTMLElement).closest('[data-item-id]');
     if (!el) {
       // pointer capture on the board root retargets dblclick to the root: find the text/image/video under the cursor
-      const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-item-id]');
+      const under = hit?.closest('[data-item-id]');
       if (under && !under.classList.contains('group-title')) el = under;
     }
     let id = el?.getAttribute('data-item-id');
     if (!id) {
       // pointer capture on the board root can retarget the event: look under the cursor for a group title bar
-      const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.group-title');
+      const under = hit?.closest('.group-title');
       const gid = under?.getAttribute('data-item-id');
-      if (gid && !(document.elementFromPoint(e.clientX, e.clientY) as HTMLElement).closest('.group-dots, .group-rename')) {
+      if (gid && !(hit as HTMLElement).closest('.group-dots, .group-rename, .group-collapse')) {
         boardStore.setSelection([gid]);
         setEditingId(gid);
         return;
@@ -670,18 +781,36 @@ export default function App() {
     const it = id ? boardStore.getState().items[id] : undefined;
     if (it?.kind === 'text') {
       boardStore.setSelection([it.id]);
+      const z = frontZ(it.id);
+      if (it.z < z) boardStore.edit('front', { [it.id]: { z } }); // text editing brings it to the front
       setEditingId(it.id);
       return;
     }
     if (it?.kind === 'group') {
       const tg = e.target as HTMLElement;
-      if (tg.closest('.group-title') && !tg.closest('.group-dots, .group-rename')) {
+      if (tg.closest('.group-title') && !tg.closest('.group-dots, .group-rename, .group-collapse')) {
         boardStore.setSelection([it.id]);
         setEditingId(it.id);
       }
       return;
     }
-    if (!id || !it || (it.kind !== 'image' && it.kind !== 'video')) return;
+    if (!id || !it) return;
+    if (it.kind === 'document') {
+      if (pageNo(it) != null) {
+        const cam = camRef.current;
+        const vpw: Rect = { x: -cam.x / cam.z, y: -cam.y / cam.z, w: sizeRef.current.w / cam.z, h: sizeRef.current.h / cam.z };
+        toggleOpen(it, fitInViewport(it.w / it.h, vpw, 0.9));
+      } else if (isExpandablePdf(it)) {
+        boardStore.setSelection([it.id]);
+        void expandPdf(it.id);
+      }
+      return;
+    }
+    if (it.kind !== 'image' && it.kind !== 'video') return;
+    if (openRects.has(id)) {
+      toggleOpen(it, null);
+      return;
+    }
     // Native size: server media size, else the still-local file's own element (never a thumb/poster).
     let nw = it.pxW ?? 0;
     let nh = it.pxH ?? 0;
@@ -691,14 +820,7 @@ export default function App() {
       else if (m instanceof HTMLImageElement) { nw = m.naturalWidth; nh = m.naturalHeight; }
     }
     if (!(nw > 0 && nh > 0)) return;
-    const cur = { x: it.x, y: it.y, w: it.w, h: it.h };
-    const t = toggleRealSize(cur, prevRects.get(id), nw, nh, camRef.current.z);
-    if (t.action === 'restore') prevRects.delete(id);
-    else prevRects.set(id, cur);
-    const before = boardStore.snapshot([id]);
-    boardStore.setSelection([id]);
-    boardStore.transientPatch({ [id]: t.rect });
-    boardStore.commit('resize', before);
+    toggleOpen(it, realSizeRect({ x: it.x, y: it.y, w: it.w, h: it.h }, nw, nh, camRef.current.z));
   };
 
   // ---- drag & drop from Explorer ------------------------------------------------------------
@@ -836,7 +958,7 @@ export default function App() {
           { label: 'Fit all', run: fitAll },
         ];
 
-  const rootClass = `board${spaceHeld ? ' space' : ''}${panning ? ' panning' : ''}${drop ? ' drop-active' : ''}`;
+  const rootClass = `board${drawTool ? ` pen ${drawTool}` : ''}${spaceHeld ? ' space' : ''}${panning ? ' panning' : ''}${drop ? ' drop-active' : ''}`;
   const worldStyle: CSSProperties & { '--z': number } = {
     transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.z})`,
     '--z': cam.z,
@@ -882,7 +1004,7 @@ export default function App() {
               onEditDone={onEditDone}
             />
           ))}
-          {items.filter((it) => it.kind !== 'group').map((it) => (
+          {items.filter((it) => it.kind !== 'group' && !erased.has(it.id)).map((it) => (
             <ItemView
               key={it.id}
               item={it}
@@ -891,6 +1013,8 @@ export default function App() {
               lod={lodOf(Math.max(it.w, it.h) * cam.z)}
               upload={state.uploads[it.id]}
               showSource={Math.min(it.w, it.h) * cam.z >= 60}
+              opened={openRects.has(it.id)}
+              screenW={openRects.has(it.id) ? it.w * cam.z * Math.min(2, window.devicePixelRatio || 1) : undefined}
               editing={editingId === it.id}
               onEditDone={onEditDone}
             />
@@ -913,6 +1037,9 @@ export default function App() {
               const t = textProps(first.props);
               const words = t.text.trim() ? t.text.trim().split(/\s+/).length : 0;
               return <RowsPanel rows={[['Type', 'Text'], ['Characters', String(t.text.length)], ['Words', String(words)], ['Font size', `${t.size} px`]]} style={pos} />;
+            }
+            if (first.kind === 'draw') {
+              return <RowsPanel rows={[['Type', 'Drawing'], ['Colour', drawProps(first.props).color]]} style={pos} />;
             }
             return <InfoPanel mediaId={first.mediaId} name={first.name} style={pos} />;
           })()}
@@ -944,9 +1071,21 @@ export default function App() {
               ))}
             </div>
           )}
+          {livePath && (
+            <svg className="draw-live">
+              <path d={livePath.d} fill="none" stroke={livePath.color} strokeWidth={DRAW_SCREEN_WIDTH} strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          )}
           {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
         </div>
       </div>
+
+      <DrawBar
+        tool={drawTool}
+        color={drawColor}
+        onTool={setDrawTool}
+        onColor={setDrawColor}
+      />
 
       <TopBar
         boardId={state.boardId}
