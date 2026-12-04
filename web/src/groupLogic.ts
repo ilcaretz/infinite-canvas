@@ -1,7 +1,11 @@
 // Pure helpers for `group` items (ComfyUI-style frames). Unit-tested in textGroup.test.ts.
 import { boundsOf, type Handle, type Rect, type Vec } from './geometry';
 
-export interface GroupProps { title: string; color: string }
+/** pdf* are set on a group made by expanding a PDF (see pdfLogic): the original file's media and box, for collapsing back. */
+export interface GroupProps {
+  title: string; color: string;
+  pdfMediaId?: string; pdfName?: string; pdfW?: number; pdfH?: number;
+}
 
 export const GROUP_COLORS = [
   { name: 'Grey', value: '#6b6b75' }, { name: 'Red', value: '#c0504d' }, { name: 'Green', value: '#4f9a5a' },
@@ -16,10 +20,17 @@ const EPS = 0.01;
 
 export function groupProps(p: unknown): GroupProps {
   const r = (p && typeof p === 'object' ? p : {}) as Partial<GroupProps>;
-  return {
+  const out: GroupProps = {
     title: typeof r.title === 'string' ? r.title : GROUP_DEFAULT.title,
     color: typeof r.color === 'string' && r.color ? r.color : GROUP_DEFAULT.color,
   };
+  if (typeof r.pdfMediaId === 'string' && r.pdfMediaId) {
+    out.pdfMediaId = r.pdfMediaId;
+    if (typeof r.pdfName === 'string') out.pdfName = r.pdfName;
+    if (typeof r.pdfW === 'number') out.pdfW = r.pdfW;
+    if (typeof r.pdfH === 'number') out.pdfH = r.pdfH;
+  }
+  return out;
 }
 
 /** "#rrggbb" + alpha -> rgba(). Unparseable colours come back unchanged. */

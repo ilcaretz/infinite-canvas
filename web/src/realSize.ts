@@ -27,3 +27,15 @@ export function toggleRealSize(
   if (prev && sizeMatches(cur, real)) return { action: 'restore', rect: prev };
   return { action: 'real', rect: real };
 }
+
+/** Biggest rect of aspect `w/h` that fits `frac` of the viewport rect (world units), centred on it. */
+export function fitInViewport(aspect: number, vp: Rect, frac = 0.9): Rect {
+  const a = aspect > 0 && isFinite(aspect) ? aspect : 1;
+  let w = vp.w * frac;
+  let h = w / a;
+  if (h > vp.h * frac) {
+    h = vp.h * frac;
+    w = h * a;
+  }
+  return { x: vp.x + vp.w / 2 - w / 2, y: vp.y + vp.h / 2 - h / 2, w, h };
+}

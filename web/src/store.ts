@@ -86,7 +86,7 @@ export class BoardStore {
   // ---- items -------------------------------------------------------------
 
   /** Add items on top of the stack (z assigned here) as ONE undo step; selects them. */
-  addItems(list: Item[]) {
+  addItems(list: Item[], select = true) {
     if (!list.length) return;
     let z = this.maxZ();
     const now = Date.now();
@@ -101,7 +101,38 @@ export class BoardStore {
       after[n.id] = n;
     }
     this.push({ label: 'add', before, after });
-    this.set({ items, selection: new Set(list.map((i) => i.id)) });
+    this.set({ items, selection: select ? new Set(list.map((i) => i.id)) : this.s.selection });
+  }
+
+  /**
+   * Remove some items and add others as ONE undo step (e.g. a PDF -> group + pages). New items go on top like
+   * addItems; `select` (default: all added) is selected afterwards.
+   */
+  replaceItems(removeIds: Iterable<string>, list: Item[], label: string, select?: string[]) {
+    const items = { ...this.s.items };
+    const before: Snap = {};
+    const after: Snap = {};
+    for (const id of removeIds) {
+      if (!items[id]) continue;
+      before[id] = items[id];
+      after[id] = null;
+      delete items[id];
+    }
+    if (!list.length && !Object.keys(before).length) return;
+    let z = -Infinity;
+    for (const id in items) z = Math.max(z, items[id].z);
+    if (z === -Infinity) z = 0;
+    const now = Date.now();
+    for (const it of list) {
+      z += 1;
+      const n: Item = { ...it, z, version: 1, updatedAt: now };
+      items[n.id] = n;
+      before[n.id] = null;
+      after[n.id] = n;
+    }
+    this.push({ label, before, after });
+    const sel = new Set((select ?? list.map((i) => i.id)).filter((id) => items[id]));
+    this.set({ items, selection: sel });
   }
 
   snapshot(ids: Iterable<string>): Record<string, Item> {

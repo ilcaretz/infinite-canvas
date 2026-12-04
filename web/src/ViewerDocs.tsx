@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { loadPdfjs } from './pdfDoc';
 import { api, type DocPayload } from './api';
 import { pauseOtherAudio } from './audioControl';
 import { fmtDur, seekBy } from './format';
@@ -199,15 +199,6 @@ export function AudioViewer({ item, onClose, onNav }: BodyProps) {
 }
 
 // ---- PDF -------------------------------------------------------------------------------------
-
-type PdfLib = typeof import('pdfjs-dist');
-let pdfLib: Promise<PdfLib> | null = null;
-function loadPdfjs(): Promise<PdfLib> {
-  return (pdfLib ??= import('pdfjs-dist').then((m) => {
-    m.GlobalWorkerOptions.workerSrc = workerUrl;
-    return m;
-  }));
-}
 
 function PdfPage({ pdf, n, width, root, ratio0 }: { pdf: PDFDocumentProxy; n: number; width: number; root: HTMLElement | null; ratio0: number }) {
   const wrap = useRef<HTMLDivElement>(null);

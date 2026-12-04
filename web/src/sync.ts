@@ -10,9 +10,9 @@ const SAVE_DEBOUNCE_MS = 300;
 const POLL_MS = 5000;
 const RETRY_MS = 2000;
 
-/** Media items wait for their upload; text (once it has content) and group items have no media and are saved right away. */
+/** Media items wait for their upload; text (once it has content), group and draw items have no media and are saved right away. */
 export const isSaveable = (it: Item) =>
-  !!it.mediaId || it.kind === 'group' || (it.kind === 'text' && !!(it.props as { text?: string } | undefined)?.text);
+  !!it.mediaId || it.kind === 'group' || it.kind === 'draw' || (it.kind === 'text' && !!(it.props as { text?: string } | undefined)?.text);
 
 /** Server row -> client item. */
 export function fromServer(s: ServerItem): Item {

@@ -18,7 +18,7 @@ import {
 
 export const VERSION = '0.2.0-cloud';
 const TRASH_DAYS = 30;
-const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group']);
+const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group', 'draw']);
 const MEDIA_KINDS = new Set(['image', 'video', 'audio', 'document', 'file']);
 const MAX_COMMENT = 8000;
 /** Redirects to presigned URLs may be cached by the browser for this long (the signed URL lives >= 10 more minutes). */
@@ -206,7 +206,7 @@ route('PUT', '/api/boards/:id/items', async (c) => {
   const body = await readJson(c.req);
   const cand: Array<{ r: Record<string, unknown>; mediaId: string | null }> = [];
   for (const raw of Array.isArray(body.upserts) ? body.upserts : []) {
-    if (raw && typeof raw === 'object') cand.push({ r: raw as Record<string, unknown>, mediaId: typeof (raw as { mediaId?: unknown }).mediaId === 'string' ? (raw as { mediaId: string }).mediaId : null });
+    if (raw && typeof raw === 'object') cand.push({ r: raw as Record<string, unknown>, mediaId: (raw as { kind?: unknown }).kind !== 'draw' && typeof (raw as { mediaId?: unknown }).mediaId === 'string' ? (raw as { mediaId: string }).mediaId : null });
   }
   const known = await c.repo.existingMediaIds([...new Set(cand.map((x) => x.mediaId).filter((v): v is string => !!v))]);
   const upserts: ItemUpsert[] = [];

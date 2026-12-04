@@ -37,6 +37,10 @@ html, body, #root {
 }
 .board.space { cursor: grab; }
 .board.panning { cursor: grabbing; }
+.board.pen, .board.pen .item, .board.pen .group-title { cursor: crosshair; }
+.board.eraser, .board.eraser .item, .board.eraser .group-title {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18'%3E%3Ccircle cx='9' cy='9' r='8' fill='rgba(255,255,255,0.12)' stroke='white' stroke-width='1.5'/%3E%3Ccircle cx='9' cy='9' r='8.9' fill='none' stroke='black' stroke-opacity='0.5'/%3E%3C/svg%3E") 9 9, cell;
+}
 .board.drop-active { box-shadow: inset 0 0 0 2px rgba(76, 141, 255, 0.55); background: #121620; }
 
 .grid {
@@ -665,7 +669,7 @@ button.board-name:hover { background: #26262c; }
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 22px;
+  bottom: 76px; /* above the scribble bar */
   transform: translateX(-50%);
   z-index: 200;
   display: flex;
@@ -835,3 +839,102 @@ button.board-name:hover { background: #26262c; }
   cursor: pointer;
 }
 .group-dot.active { box-shadow: 0 0 0 calc(1.5px / var(--z)) rgba(0, 0, 0, 0.6), 0 0 0 calc(3px / var(--z)) #fff; }
+
+/* ---- video scrub timeline (opened videos): constant size on screen ---- */
+.vscrub {
+  position: absolute;
+  left: calc(8px / var(--z));
+  right: calc(8px / var(--z));
+  bottom: calc(2px / var(--z));
+  height: calc(18px / var(--z));
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  opacity: 0.35;
+  transition: opacity 0.12s;
+  touch-action: none;
+}
+.vscrub:hover, .vscrub.scrubbing { opacity: 0.85; }
+.vscrub-track { position: relative; width: 100%; height: calc(5px / var(--z)); border-radius: calc(3px / var(--z)); background: rgba(255, 255, 255, 0.35); }
+.vscrub-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: inherit; background: #fff; }
+.vscrub-knob {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: calc(11px / var(--z));
+  height: calc(11px / var(--z));
+  margin: calc(-5.5px / var(--z)) 0 0 calc(-5.5px / var(--z));
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 calc(3px / var(--z)) rgba(0, 0, 0, 0.6);
+}
+.media.opened .badge, .media.opened .frame-counter { bottom: calc(26px / var(--z)); }
+
+/* ---- PDF page items ---- */
+.item.item-document .pdf-page-item { position: relative; width: 100%; height: 100%; background: #fff; }
+.pdf-page-item canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.group-collapse {
+  flex: none;
+  width: min(calc(22px / var(--z)), 44px);
+  height: min(calc(22px / var(--z)), 44px);
+  margin-left: auto;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: calc(1px / var(--z)) solid rgba(255, 255, 255, 0.4);
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  cursor: pointer;
+}
+.group-collapse:hover { background: rgba(0, 0, 0, 0.5); }
+.group-collapse svg { width: 70%; height: 70%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---- scribbles: click-through except on the stroke ---- */
+.item.item-draw { background: transparent; box-shadow: none; pointer-events: none; }
+.item-draw svg { display: block; overflow: visible; }
+.draw-live { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+
+/* ---- scribble bar ---- */
+.drawbar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(27, 27, 31, 0.92);
+  border: 1px solid var(--panel-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+.drawbar-tool {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.drawbar-tool:hover { background: #2a2a31; color: var(--text); }
+.drawbar-tool.on { background: var(--accent); color: #fff; }
+.drawbar-tool svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.drawbar-sep { width: 1px; height: 18px; background: var(--panel-border); margin: 0 2px; }
+.drawbar-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  cursor: pointer;
+}
+.drawbar-swatch.active { box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent); }

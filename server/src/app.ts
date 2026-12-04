@@ -53,10 +53,16 @@ function defaultReveal(abs: string) {
 
 /** Style of a text / group item, sanitised per kind; other kinds carry none. */
 export function cleanProps(kind: string, raw: unknown): string | null {
-  if (kind !== 'text' && kind !== 'group') return null;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  if (kind !== 'text' && kind !== 'group' && kind !== 'draw' && kind !== 'document') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return kind === 'draw' ? cleanDraw({}) : null;
   const r = raw as Record<string, unknown>;
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
+  const fin = (v: unknown, lo: number, hi: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
+  if (kind === 'draw') return cleanDraw(r);
+  if (kind === 'document') {
+    if (typeof r.page !== 'number' || !Number.isFinite(r.page)) return null;
+    return JSON.stringify({ page: Math.min(100000, Math.max(1, Math.round(r.page))) });
+  }
   const out: Record<string, unknown> = {};
   if (kind === 'text') {
     out.text = str(r.text, 50000) ?? '';
@@ -69,15 +75,41 @@ export function cleanProps(kind: string, raw: unknown): string | null {
     out.title = str(r.title, 200) ?? '';
     const color = str(r.color, 32);
     if (color) out.color = color;
+    const pdfMediaId = str(r.pdfMediaId, 80);
+    if (pdfMediaId) out.pdfMediaId = pdfMediaId;
+    const pdfName = str(r.pdfName, 512);
+    if (pdfName) out.pdfName = pdfName;
+    const pdfW = fin(r.pdfW, 1, 1e6);
+    if (pdfW !== undefined) out.pdfW = pdfW;
+    const pdfH = fin(r.pdfH, 1, 1e6);
+    if (pdfH !== undefined) out.pdfH = pdfH;
   }
   return JSON.stringify(out);
+}
+
+/** Freehand stroke: colour, width, source box (vw x vh) and a flat x,y,x,y... point list (1 decimal, max 10000 points). */
+function cleanDraw(r: Record<string, unknown>): string {
+  const fin = (v: unknown, lo: number, hi: number, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
+  const color = typeof r.color === 'string' && r.color ? r.color.slice(0, 32) : '#ff3b30';
+  const pts: number[] = [];
+  if (Array.isArray(r.pts)) {
+    for (const v of r.pts) {
+      if (pts.length >= 20000) break;
+      if (typeof v !== 'number' || !Number.isFinite(v)) break;
+      pts.push(Math.round(v * 10) / 10);
+    }
+    if (pts.length % 2) pts.pop();
+  }
+  return JSON.stringify({
+    color, width: fin(r.width, 0.5, 200, 4), vw: fin(r.vw, 1, 1e6, 1), vh: fin(r.vh, 1, 1e6, 1), pts: pts.length >= 2 ? pts : [],
+  });
 }
 export function parseProps(s: string | null): unknown {
   if (!s) return null;
   try { return JSON.parse(s); } catch { return null; }
 }
 
-const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group']);
+const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group', 'draw']);
 const MIME_BY_KEY_EXT: Record<string, string> = {
   webp: 'image/webp', mp4: 'video/mp4', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', m4a: 'audio/mp4', pdf: 'application/pdf',
 };
@@ -342,7 +374,7 @@ export async function buildApp(cfg: Config, hooks: AppHooks = {}): Promise<App> 
       const [x, y, w, h, z, version, updatedAt] = ['x', 'y', 'w', 'h', 'z', 'version', 'updatedAt'].map((k) => num(r[k]));
       if (typeof r.id !== 'string' || !r.id || r.id.length > 80 || typeof r.kind !== 'string' || !ITEM_KINDS.has(r.kind)) continue;
       if ([x, y, w, h, z, version, updatedAt].some((v) => v === null)) continue;
-      const mediaId = typeof r.mediaId === 'string' && repo.getMedia(r.mediaId) ? r.mediaId : null;
+      const mediaId = r.kind !== 'draw' && typeof r.mediaId === 'string' && repo.getMedia(r.mediaId) ? r.mediaId : null;
       upserts.push({
         id: r.id, kind: r.kind, x: x!, y: y!, w: Math.max(1, w!), h: Math.max(1, h!), z: z!, mediaId,
         name: String(r.name ?? '').slice(0, 512), props: cleanProps(r.kind, r.props), version: Math.round(version!), updatedAt: Math.round(updatedAt!),
