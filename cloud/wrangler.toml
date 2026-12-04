@@ -36,3 +36,4 @@ MAX_FILE_GB = "5"
 #   S3_ENDPOINT           https://<ACCOUNT_ID>.r2.cloudflarestorage.com
 #   S3_ACCESS_KEY_ID      R2 S3 credential (Object Read and Write on the bucket)
 #   S3_SECRET_ACCESS_KEY  R2 S3 credential
+#   ADMIN_TOKEN           optional, 32+ random chars: bearer key for the local manager (/api/admin/*). Without it those routes are 404.

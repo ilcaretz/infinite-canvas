@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Infinite Canvas · Manager</title>
+<style>
+:root{--bg:#0d0d0f;--panel:#151518;--line:#26262b;--text:#e8e8ea;--dim:#8a8a93;--accent:#7c9cff;--bad:#ff7a7a}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:880px;margin:0 auto;padding:40px 24px 80px}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:28px}
+h1{font-size:15px;font-weight:600;margin:0;color:var(--dim);letter-spacing:.02em}
+nav{display:flex;gap:4px}
+nav button{background:none;border:0;color:var(--dim);font:inherit;padding:6px 14px;border-radius:8px;cursor:pointer}
+nav button.on{color:var(--text);background:var(--panel)}
+#err{display:none;background:#2a1517;color:var(--bad);padding:10px 14px;border-radius:8px;margin-bottom:20px}
+#err.show{display:block}
+button,input{font:inherit;color:var(--text)}
+.btn{background:none;border:1px solid var(--line);border-radius:8px;padding:6px 14px;cursor:pointer}
+.btn:hover{border-color:var(--dim)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#0d0d0f;font-weight:600}
+.btn.danger:hover{border-color:var(--bad);color:var(--bad)}
+.link{background:none;border:0;color:var(--accent);cursor:pointer;padding:0;text-decoration:none}
+.link:hover{text-decoration:underline}
+input[type=text],input[type=email]{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;outline:none;min-width:0}
+input:focus{border-color:var(--accent)}
+.split{display:grid;grid-template-columns:230px 1fr;gap:40px}
+@media(max-width:640px){.split{grid-template-columns:1fr;gap:24px}}
+.list{display:flex;flex-direction:column;gap:2px}
+.item{display:flex;justify-content:space-between;gap:8px;padding:9px 12px;border-radius:8px;cursor:pointer;color:var(--dim)}
+.item:hover{background:var(--panel)}
+.item.on{background:var(--panel);color:var(--text)}
+.item small{color:var(--dim)}
+.new{margin-top:12px}
+h2{font-size:22px;font-weight:600;margin:0 0 6px;cursor:text}
+h2:hover{color:var(--accent)}
+.sub{color:var(--dim);margin-bottom:28px}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row .main{flex:1;min-width:0}
+.row .main span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dim{color:var(--dim)}
+.row.pending .main span:first-child{color:var(--dim)}
+.x{background:none;border:0;color:var(--dim);cursor:pointer;font-size:18px;line-height:1;padding:4px 8px;border-radius:6px}
+.x:hover{color:var(--bad)}
+.add{display:flex;gap:10px;margin-top:20px}
+.add input{flex:1}
+.empty{color:var(--dim);padding:16px 0}
+.tag{font-size:12px;color:var(--accent);border:1px solid var(--line);border-radius:99px;padding:1px 9px}
+.sw{position:relative;width:38px;height:22px;flex:none}
+.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;background:var(--line);border-radius:99px;transition:.15s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--text);transition:.15s}
+.sw input:checked+i{background:var(--accent)}
+.sw input:checked+i::after{left:19px;background:#0d0d0f}
+.off .main span:first-child{color:var(--dim)}
+.group{margin-top:28px;color:var(--dim);font-size:13px}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:28px;max-width:460px;width:calc(100% - 48px)}
+dialog::backdrop{background:rgba(0,0,0,.65)}
+dialog h3{margin:0 0 14px;font-size:18px;font-weight:600}
+dialog .linkbox{display:block;width:100%;margin:6px 0 20px}
+dialog .actions{display:flex;gap:10px;justify-content:flex-end}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Infinite Canvas</h1>
+    <nav><button id="t-projects" class="on">Projects</button><button id="t-people">People</button></nav>
+  </header>
+  <div id="err"></div>
+  <div id="view"></div>
+</main>
+<dialog id="dlg"></dialog>
+<script src="/app.js"></script>
+</body>
+</html>

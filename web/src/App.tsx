@@ -30,6 +30,10 @@ import { api } from './api';
 import { copyWorkflow, getConfig, openInComfy } from './comfy';
 import { isCloudConfig } from './cloud/mode';
 import { toast, ToastHost } from './Toast';
+import {
+  buildClip, canPasteHere, clipForText, CLIP_KEY, isAdminConfig, markerText, ONLY_ADMIN_PASTE, parseStoredClip, placeClip,
+  type BoardClip,
+} from './boardClipboard';
 
 const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const HANDLE_POS: Record<Handle, [string, string]> = {
@@ -68,8 +72,48 @@ const hasDroppable = (e: { dataTransfer: DataTransfer | null }) => {
   return t.includes('Files') || t.includes('text/uri-list') || t.includes('text/html');
 };
 
-/** Paste from the system clipboard (menu item): images only, since browsers do not hand out copied Explorer files. */
+const storedClip = (): BoardClip | null => {
+  try {
+    return parseStoredClip(localStorage.getItem(CLIP_KEY));
+  } catch {
+    return null;
+  }
+};
+
+/** Copy the selected items: payload in localStorage, marker text on the system clipboard (set by the caller). Null = nothing copyable. */
+function copySelectionClip(): BoardClip | null {
+  const st = boardStore.getState();
+  const clip = buildClip([...st.selection].map((id) => st.items[id]).filter(Boolean), st.boardId, newId(), Date.now());
+  if (!clip) return null;
+  try {
+    localStorage.setItem(CLIP_KEY, JSON.stringify(clip));
+  } catch {
+    return null;
+  }
+  return clip;
+}
+
+/** Paste a stored clip centred on `at`: new ids, on top, selected, one undo step. Other boards: admin only. */
+async function pasteClip(clip: BoardClip, at: Vec) {
+  const admin = isAdminConfig(await getConfig());
+  if (!canPasteHere(clip, boardStore.getState().boardId, admin)) {
+    toast(ONLY_ADMIN_PASTE);
+    return;
+  }
+  boardStore.addItems(placeClip(clip, at, newId, Date.now()));
+}
+
+/** Paste from the system clipboard (menu item): our own copied items, else images (browsers do not hand out copied Explorer files). */
 async function pasteFromClipboard(at: Vec) {
+  try {
+    const clip = clipForText(await navigator.clipboard?.readText?.(), storedClip());
+    if (clip) {
+      await pasteClip(clip, at);
+      return;
+    }
+  } catch {
+    /* no text permission: try the image path */
+  }
   if (!navigator.clipboard?.read) {
     toast('This browser cannot read the clipboard from a menu. Press Ctrl+V on the board instead.');
     return;
@@ -402,21 +446,37 @@ export default function App() {
       setSpaceHeld(false);
     };
     const onPaste = (e: ClipboardEvent) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) || viewerRef.current) return;
       const files = Array.from(e.clipboardData?.files ?? []);
-      if (!files.length) return;
+      if (files.length) {
+        e.preventDefault();
+        createItemsFromFiles(files, cursorWorld());
+        return;
+      }
+      const clip = clipForText(e.clipboardData?.getData('text/plain'), storedClip());
+      if (!clip) return;
       e.preventDefault();
-      createItemsFromFiles(files, cursorWorld());
+      void pasteClip(clip, cursorWorld());
+    };
+    const onCopy = (e: ClipboardEvent) => {
+      if (isTyping(e.target) || viewerRef.current) return;
+      if (window.getSelection()?.toString()) return; // the user is copying page text
+      const clip = copySelectionClip();
+      if (!clip) return;
+      e.preventDefault();
+      e.clipboardData?.setData('text/plain', markerText(clip));
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
     window.addEventListener('paste', onPaste);
+    window.addEventListener('copy', onCopy);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('paste', onPaste);
+      window.removeEventListener('copy', onCopy);
     };
   }, [fitAll, zoom100, cursorWorld, duplicateSelection]);
 
@@ -738,6 +798,11 @@ export default function App() {
   const revealItem = (id: string) => {
     api.reveal(id).catch((e: Error) => toast(`Can't show in folder: ${e.message}`));
   };
+  const copyFromMenu = () => {
+    const clip = copySelectionClip();
+    if (!clip) return;
+    navigator.clipboard?.writeText(markerText(clip)).catch(() => toast("Can't use the clipboard here. Press Ctrl+C on the board instead."));
+  };
   const menuItem = menu?.itemId ? state.items[menu.itemId] : undefined;
   const menuEntries: MenuEntry[] = !menu
     ? []
@@ -757,6 +822,7 @@ export default function App() {
               ? { label: 'Copy workflow', run: () => void copyWorkflow(menuItem.mediaId!) }
               : { label: 'Open in ComfyUI', run: () => void openInComfy(menuItem.mediaId!, menuItem.name) }]
             : []),
+          { label: 'Copy', hint: 'Ctrl+C', run: copyFromMenu },
           { sep: true },
           { label: 'Bring to front', run: () => boardStore.reorder(boardStore.getState().selection, true) },
           { label: 'Send to back', run: () => boardStore.reorder(boardStore.getState().selection, false) },

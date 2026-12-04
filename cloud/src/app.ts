@@ -1,18 +1,19 @@
 import {
   attemptKey, clearFails, cookieHeader, COOKIE, loginPage, parseCookies, parseUsers, recordFail, REFRESH_AFTER_MS, retryAfter,
-  safeNext, SESSION_DAYS, signSession, verifyLogin, verifySession, type UserEntry,
+  safeNext, SESSION_DAYS, signSession, verifyLogin, verifyPassword, verifySession, type UserEntry,
 } from './auth';
+import { adminApi, invitePages } from './members';
 import { commentDto, cleanProps, IMMUTABLE, infoDto, isPdf, mediaDto, MIME_BY_KEY_EXT, parseProps } from './dto';
 import { decodeText, parseFdx, textFormatOf, textStats, type TextFormat } from './documents';
 import {
   FROM_URL_MAX, MAX_TEXT_BYTES, MULTIPART_THRESHOLD, maxFileBytes, partSizeFor, planParts, type Env,
 } from './env';
-import { Repo, type ItemUpsert, type MediaRow } from './repo';
+import { Repo, type BoardRow, type ItemUpsert, type MediaRow } from './repo';
 import { getS3, isNoSuchUpload, S3 } from './s3';
 import { BlockedUrlError, checkUrlSyntax } from './ssrf';
 import {
   chunks, cleanName, contentDisposition, err, extOf, HttpError, int, json, posterKeyOf, previewKeyOf, readJson, redirect,
-  remoteOriginalKey, safeWorkflowName, SHA_RE, text, thumbKeyOf, UUID_RE, num,
+  readForm, remoteOriginalKey, safeWorkflowName, SHA_RE, text, thumbKeyOf, UUID_RE, num,
 } from './util';
 
 export const VERSION = '0.2.0-cloud';
@@ -23,7 +24,7 @@ const MAX_COMMENT = 8000;
 /** Redirects to presigned URLs may be cached by the browser for this long (the signed URL lives >= 10 more minutes). */
 const REDIRECT_CACHE_S = 300;
 
-interface Ctx { req: Request; env: Env; url: URL; p: string[]; user: string; repo: Repo }
+interface Ctx { req: Request; env: Env; url: URL; p: string[]; user: string; admin: boolean; repo: Repo }
 type Handler = (c: Ctx) => Promise<Response> | Response;
 
 // ---------------------------------------------------------------------------------------------
@@ -42,6 +43,32 @@ function fixedLength(body: ReadableStream<Uint8Array>, len: number): ReadableStr
   const { readable, writable } = new FixedLengthStream(len);
   void body.pipeTo(writable).catch(() => {});
   return readable as ReadableStream<Uint8Array>;
+}
+
+const ADMIN_ONLY = () => err(403, 'admin only');
+
+/** The board when this user may open it (admin, or a member); otherwise 404 so other boards stay invisible. */
+async function openBoard(c: Ctx, id: string): Promise<BoardRow> {
+  const b = await c.repo.getBoard(id);
+  if (!b || !(c.admin || (await c.repo.isMember(id, c.user)))) throw new HttpError(404, 'no such board');
+  return b;
+}
+/** The media when this user may see it, else null (callers answer 404 'no such media'). */
+async function seeMedia(c: Ctx, id: string): Promise<MediaRow | null> {
+  const m = await c.repo.getMedia(id);
+  return m && (c.admin || (await c.repo.canSeeMedia(c.user, id))) ? m : null;
+}
+/** A comment whose board this user may open, else a 404. */
+async function openComment(c: Ctx, id: string) {
+  const cm = await c.repo.getComment(id);
+  if (!cm || !(c.admin || (await c.repo.isMember(cm.boardId, c.user)))) throw new HttpError(404, 'no such comment');
+  return cm;
+}
+/** An item whose board this user may open, else a 404. */
+async function openItem(c: Ctx, id: string, msg: string) {
+  const it = await c.repo.getItem(id);
+  if (!it || !(c.admin || (await c.repo.isMember(it.boardId, c.user)))) throw new HttpError(404, msg);
+  return it;
 }
 
 async function deleteKeys(env: Env, keys: string[]) {
@@ -74,29 +101,31 @@ const routes: Array<[string, RegExp, Handler]> = [];
 const route = (method: string, path: string, h: Handler) =>
   routes.push([method, new RegExp('^' + path.replace(/:[a-z]+/gi, '([^/]+)').replace(/\*/g, '(.+)') + '$'), h]);
 
-route('GET', '/api/me', (c) => json({ user: c.user }));
+route('GET', '/api/me', (c) => json({ user: c.user, admin: c.admin }));
 route('GET', '/api/config', (c) =>
-  json({ comfyUrl: '', canReveal: false, storage: 's3', authRequired: true, cloud: true, user: c.user }));
+  json({ comfyUrl: '', canReveal: false, storage: 's3', authRequired: true, cloud: true, user: c.user, admin: c.admin }));
 
 // ---- boards ----
-route('GET', '/api/boards', async (c) => json({ boards: await c.repo.listBoards() }));
+route('GET', '/api/boards', async (c) => json({ boards: c.admin ? await c.repo.listBoards() : await c.repo.listBoardsFor(c.user) }));
 route('POST', '/api/boards', async (c) => {
+  if (!c.admin) return ADMIN_ONLY();
   const name = String((await readJson(c.req)).name ?? '').trim().slice(0, 120) || 'Untitled board';
   return json({ board: await c.repo.createBoard(name) });
 });
 route('PATCH', '/api/boards/:id', async (c) => {
+  if (!c.admin) return ADMIN_ONLY();
   const name = String((await readJson(c.req)).name ?? '').trim().slice(0, 120);
   if (!name) return err(400, 'name required');
   if (!(await c.repo.renameBoard(c.p[0], name))) return err(404, 'no such board');
   return json({ board: await c.repo.getBoard(c.p[0]) });
 });
 route('DELETE', '/api/boards/:id', async (c) => {
+  if (!c.admin) return ADMIN_ONLY();
   if (!(await c.repo.deleteBoard(c.p[0]))) return err(404, 'no such board');
   return json({ ok: true });
 });
 route('GET', '/api/boards/:id', async (c) => {
-  const board = await c.repo.getBoard(c.p[0]);
-  if (!board) return err(404, 'no such board');
+  const board = await openBoard(c, c.p[0]);
   const [rows, comments] = await Promise.all([c.repo.listItems(board.id), c.repo.listComments(board.id)]);
   const mediaById = new Map((await c.repo.getMediaMany([...new Set(rows.map((r) => r.mediaId).filter((v): v is string => !!v))])).map((m) => [m.id, m]));
   const items = [];
@@ -122,7 +151,7 @@ const frac = (v: unknown) => { const n = fin(v); return n === null ? null : Math
 
 route('POST', '/api/boards/:id/comments', async (c) => {
   const id = c.p[0];
-  if (!(await c.repo.getBoard(id))) return err(404, 'no such board');
+  await openBoard(c, id);
   const b = await readJson(c.req);
   const cid = str(b.id, 80) || crypto.randomUUID();
   const body = str(b.text, MAX_COMMENT);
@@ -148,6 +177,7 @@ route('POST', '/api/boards/:id/comments', async (c) => {
   return json({ comment: commentDto((await c.repo.commentWithMessages(cid))!) });
 });
 route('POST', '/api/comments/:id/messages', async (c) => {
+  await openComment(c, c.p[0]);
   const b = await readJson(c.req);
   const body = str(b.text, MAX_COMMENT);
   const author = str(b.author, 80);
@@ -157,12 +187,14 @@ route('POST', '/api/comments/:id/messages', async (c) => {
   return json({ comment: commentDto((await c.repo.commentWithMessages(c.p[0]))!) });
 });
 route('PATCH', '/api/comments/:id', async (c) => {
+  await openComment(c, c.p[0]);
   const resolved = (await readJson(c.req)).resolved;
   if (typeof resolved !== 'boolean') return err(400, 'resolved (boolean) required');
   if (!(await c.repo.setCommentResolved(c.p[0], resolved))) return err(404, 'no such comment');
   return json({ comment: commentDto((await c.repo.commentWithMessages(c.p[0]))!) });
 });
 route('DELETE', '/api/comments/:id', async (c) => {
+  await openComment(c, c.p[0]);
   if (!(await c.repo.deleteComment(c.p[0]))) return err(404, 'no such comment');
   return json({ ok: true });
 });
@@ -170,7 +202,7 @@ route('DELETE', '/api/comments/:id', async (c) => {
 // ---- items ----
 route('PUT', '/api/boards/:id/items', async (c) => {
   const id = c.p[0];
-  if (!(await c.repo.getBoard(id))) return err(404, 'no such board');
+  await openBoard(c, id);
   const body = await readJson(c.req);
   const cand: Array<{ r: Record<string, unknown>; mediaId: string | null }> = [];
   for (const raw of Array.isArray(body.upserts) ? body.upserts : []) {
@@ -178,10 +210,23 @@ route('PUT', '/api/boards/:id/items', async (c) => {
   }
   const known = await c.repo.existingMediaIds([...new Set(cand.map((x) => x.mediaId).filter((v): v is string => !!v))]);
   const upserts: ItemUpsert[] = [];
+  const forbidden: string[] = [];
+  // members may only attach media they can see (or media already used on this board)
+  let allowed: Set<string> | null = null;
+  if (!c.admin) {
+    const wanted = [...new Set(cand.map((x) => x.mediaId).filter((v): v is string => !!v))];
+    const onBoard = await c.repo.mediaOnBoard(id, wanted);
+    const seen = await c.repo.visibleMediaIds(c.user, wanted.filter((m) => !onBoard.has(m)));
+    allowed = new Set([...onBoard, ...seen]);
+  }
   for (const { r, mediaId } of cand) {
     const [x, y, w, h, z, version, updatedAt] = ['x', 'y', 'w', 'h', 'z', 'version', 'updatedAt'].map((k) => num(r[k]));
     if (typeof r.id !== 'string' || !r.id || r.id.length > 80 || typeof r.kind !== 'string' || !ITEM_KINDS.has(r.kind)) continue;
     if ([x, y, w, h, z, version, updatedAt].some((v) => v === null)) continue;
+    if (allowed && mediaId && !allowed.has(mediaId)) {
+      forbidden.push(r.id);
+      continue;
+    }
     upserts.push({
       id: r.id, kind: r.kind, x: x!, y: y!, w: Math.max(1, w!), h: Math.max(1, h!), z: z!, mediaId: mediaId && known.has(mediaId) ? mediaId : null,
       name: String(r.name ?? '').slice(0, 512), props: cleanProps(r.kind, r.props), version: Math.round(version!), updatedAt: Math.round(updatedAt!),
@@ -192,7 +237,7 @@ route('PUT', '/api/boards/:id/items', async (c) => {
     const r = (raw ?? {}) as Record<string, unknown>;
     if (typeof r.id === 'string' && num(r.updatedAt) !== null) deletes.push({ id: r.id, updatedAt: Math.round(r.updatedAt as number) });
   }
-  return json({ ok: true, rejected: await c.repo.saveItems(id, upserts, deletes) });
+  return json({ ok: true, rejected: await c.repo.saveItems(id, upserts, deletes), forbidden });
 });
 
 // ---- media: uploads (browser -> R2 directly) ----
@@ -206,7 +251,10 @@ route('POST', '/api/uploads/init', async (c) => {
   const sha = typeof b.sha256 === 'string' && SHA_RE.test(b.sha256) ? b.sha256.toLowerCase() : '';
   if (sha) {
     const existing = await c.repo.getMediaBySha(sha);
-    if (existing && existing.status === 'ready') return json({ deduped: true, media: mediaDto(existing) });
+    if (existing && existing.status === 'ready') {
+      if (!c.admin) await c.repo.grantMedia(existing.id, c.user);
+      return json({ deduped: true, media: mediaDto(existing) });
+    }
   }
   const filename = cleanName(b.filename);
   const mime = (text(b.mime, 200) ?? text(b.type, 200) ?? 'application/octet-stream').trim();
@@ -239,6 +287,8 @@ async function uploadCtx(c: Ctx) {
   if (!UUID_RE.test(id)) throw new HttpError(400, 'bad upload id');
   const b = await readJson(c.req);
   const upl = await c.repo.getUpload(id);
+  // members only touch their own uploads (a finished one is gone from `uploads`, so its media row vouches for it)
+  if (!c.admin && (upl ? upl.uploadedBy !== c.user : (await c.repo.getMedia(id))?.uploadedBy !== c.user)) throw new HttpError(404, 'no such upload');
   const filename = b.filename !== undefined ? cleanName(b.filename) : upl?.filename ?? 'file';
   const key = upl?.originalKey ?? remoteOriginalKey(id, filename);
   return { id, b, upl, filename, key };
@@ -335,6 +385,7 @@ route('POST', '/api/uploads/:id/complete', async (c) => {
   const dedupe = async (existing: MediaRow) => {
     if (existing.originalKey !== u.key) await deleteKeys(c.env, [u.key, ...assetKeys]);
     await c.repo.deleteUpload(u.id);
+    if (!c.admin) await c.repo.grantMedia(existing.id, c.user);
     return json({ media: mediaDto(existing), deduped: true });
   };
   const existing = await c.repo.getMediaBySha(sha);
@@ -473,10 +524,12 @@ route('POST', '/api/media/from-url', async (c) => {
 // ---- media: status polling + info + workflow ----
 route('GET', '/api/media', async (c) => {
   const ids = (c.url.searchParams.get('ids') ?? '').split(',').filter(Boolean).slice(0, 200);
-  return json({ media: (await c.repo.getMediaMany(ids)).map(mediaDto) });
+  // status polling: a member only gets back the media they may see
+  const visible = c.admin ? new Set(ids) : await c.repo.visibleMediaIds(c.user, ids);
+  return json({ media: (await c.repo.getMediaMany(ids.filter((i) => visible.has(i)))).map(mediaDto) });
 });
 route('GET', '/api/media/:id/info', async (c) => {
-  const m = await c.repo.getMedia(c.p[0]);
+  const m = await seeMedia(c, c.p[0]);
   if (!m) return err(404, 'no such media');
   return json(infoDto(m), 200, { 'cache-control': 'no-store' });
 });
@@ -486,14 +539,14 @@ const workflowOf = (m: MediaRow | null) => {
   return { json: m.comfyMetadataJson, format: m.comfyMetadataJson.includes('"nodes"') ? 'workflow' : 'prompt' };
 };
 route('GET', '/api/media/:id/workflow', async (c) => {
-  const m = await c.repo.getMedia(c.p[0]);
+  const m = await seeMedia(c, c.p[0]);
   if (!m) return err(404, 'no such media');
   const wf = workflowOf(m);
   if (!wf) return err(404, 'no ComfyUI workflow in this file');
   return new Response(wf.json, { headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'x-workflow-format': wf.format } });
 });
 route('POST', '/api/media/:id/open-in-comfy', async (c) => {
-  const m = await c.repo.getMedia(c.p[0]);
+  const m = await seeMedia(c, c.p[0]);
   if (!m) return err(404, 'no such media');
   const wf = workflowOf(m);
   if (!wf) return err(404, 'no ComfyUI workflow in this file');
@@ -539,14 +592,18 @@ async function saveText(c: Ctx, m: MediaRow, body: string) {
 const NOCACHE = { 'cache-control': 'no-store' };
 
 route('GET', '/api/media/:id/document', async (c) => {
-  const d = textDoc(await c.repo.getMedia(c.p[0]));
+  const m = await seeMedia(c, c.p[0]);
+  if (!m) return err(404, 'no such media');
+  const d = textDoc(m);
   if (!d) return err(404, 'not a text document');
   const p = await documentPayload(c, d.m, d.fmt, c.url.searchParams.get('version') ?? undefined);
   if (!p) return err(404, 'no such version');
   return json(p, 200, NOCACHE);
 });
 route('PUT', '/api/media/:id/document', async (c) => {
-  const d = textDoc(await c.repo.getMedia(c.p[0]));
+  const m = await seeMedia(c, c.p[0]);
+  if (!m) return err(404, 'no such media');
+  const d = textDoc(m);
   if (!d) return err(404, 'not a text document');
   if (d.fmt === 'fdx') return err(400, 'Final Draft files are read-only');
   const len = Number(c.req.headers.get('content-length') ?? 0);
@@ -558,7 +615,9 @@ route('PUT', '/api/media/:id/document', async (c) => {
   return json(await documentPayload(c, (await c.repo.getMedia(d.m.id))!, d.fmt), 200, NOCACHE);
 });
 route('POST', '/api/media/:id/document/restore', async (c) => {
-  const d = textDoc(await c.repo.getMedia(c.p[0]));
+  const m = await seeMedia(c, c.p[0]);
+  if (!m) return err(404, 'no such media');
+  const d = textDoc(m);
   if (!d) return err(404, 'not a text document');
   if (d.fmt === 'fdx') return err(400, 'Final Draft files are read-only');
   const old = await documentPayload(c, d.m, d.fmt, String((await readJson(c.req)).versionId ?? ''));
@@ -569,13 +628,13 @@ route('POST', '/api/media/:id/document/restore', async (c) => {
 
 // ---- media files: 302 to a presigned GET ----
 route('GET', '/api/media/:id/download', async (c) => {
-  const m = await c.repo.getMedia(c.p[0]);
+  const m = await seeMedia(c, c.p[0]);
   if (!m) return err(404, 'no such media');
   return serve(c, m.originalKey, 'application/octet-stream', { disposition: contentDisposition('attachment', m.originalName) });
 });
 route('GET', '/api/media/:id/:variant', async (c) => {
   const [id, variant] = c.p;
-  const m = await c.repo.getMedia(id);
+  const m = await seeMedia(c, id);
   if (!m) return err(404, 'no such media');
   const ready = m.status === 'ready';
   const cache = ready ? IMMUTABLE : undefined;
@@ -606,7 +665,7 @@ route('POST', '/api/items/:id/reveal', () => err(404, 'not available in the clou
 
 // ---- trash ----
 route('GET', '/api/boards/:id/trash', async (c) => {
-  if (!(await c.repo.getBoard(c.p[0]))) return err(404, 'no such board');
+  await openBoard(c, c.p[0]);
   const rows = await c.repo.listTrash(c.p[0]);
   const mediaById = new Map((await c.repo.getMediaMany([...new Set(rows.map((r) => r.mediaId).filter((v): v is string => !!v))])).map((m) => [m.id, m]));
   return json({
@@ -617,21 +676,22 @@ route('GET', '/api/boards/:id/trash', async (c) => {
   });
 });
 route('POST', '/api/items/:id/restore', async (c) => {
+  await openItem(c, c.p[0], 'not in the trash');
   if (!(await c.repo.restoreItem(c.p[0]))) return err(404, 'not in the trash');
   return json({ ok: true });
 });
 route('DELETE', '/api/items/:id/trash', async (c) => {
-  const it = await c.repo.getItem(c.p[0]);
-  if (!it || !it.deletedAt) return err(404, 'not in the trash');
+  const it = await openItem(c, c.p[0], 'not in the trash');
+  if (!it.deletedAt) return err(404, 'not in the trash');
   await purgeItems(c.env, c.repo, [it.id]);
   await c.repo.touchBoard(it.boardId);
   return json({ ok: true });
 });
 
 route('GET', '/api/items/:id/original', async (c) => {
-  const item = await c.repo.getItem(c.p[0]);
-  const m = item?.mediaId ? await c.repo.getMedia(item.mediaId) : null;
-  if (!item || !m) return err(404, 'no such item');
+  const item = await openItem(c, c.p[0], 'no such item');
+  const m = item.mediaId ? await c.repo.getMedia(item.mediaId) : null;
+  if (!m) return err(404, 'no such item');
   return serve(c, m.originalKey, 'application/octet-stream', { disposition: contentDisposition('attachment', item.name || m.originalName) });
 });
 
@@ -639,6 +699,7 @@ route('GET', '/api/files/*', async (c) => {
   let key: string;
   try { key = decodeURIComponent(c.p[0]); } catch { return err(404, 'not found'); }
   if (!/^(previews|thumbs)\/[^/]+$/.test(key)) return err(404, 'not found');
+  if (!c.admin && !(await c.repo.canSeeFile(c.user, key))) return err(404, 'not found');
   return serve(c, key, MIME_BY_KEY_EXT[key.split('.').pop()!] ?? 'application/octet-stream', { cache: IMMUTABLE });
 });
 
@@ -646,16 +707,6 @@ route('GET', '/api/files/*', async (c) => {
 // entry: auth gate + dispatch
 
 const htmlHeaders = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' };
-
-async function readForm(req: Request): Promise<Record<string, unknown>> {
-  const ct = req.headers.get('content-type') ?? '';
-  try {
-    if (ct.includes('json')) return await readJson(req);
-    return Object.fromEntries(new URLSearchParams(await req.text()));
-  } catch {
-    return {};
-  }
-}
 
 async function login(req: Request, env: Env, users: Map<string, UserEntry>, secure: boolean): Promise<Response> {
   const b = await readForm(req);
@@ -669,14 +720,30 @@ async function login(req: Request, env: Env, users: Map<string, UserEntry>, secu
   const key = attemptKey(req.headers.get('cf-connecting-ip') ?? 'local', user);
   const wait = await retryAfter(env, key);
   if (wait) return fail(429, `Too many attempts. Try again in ${Math.ceil(wait / 60)} min.`, wait);
-  if (typeof b.password !== 'string' || !user || !(await verifyLogin(users, user, b.password))) {
+  // admins (USERS) log in by name; members (accounts) by name or email
+  let who = user;
+  let ok = false;
+  const pw = typeof b.password === 'string' ? b.password : null;
+  if (pw !== null && user) {
+    if (users.has(user)) ok = await verifyLogin(users, user, pw);
+    else {
+      const repo = new Repo(env.DB);
+      const acct = user.includes('@') ? await repo.getAccountByEmail(user) : await repo.getAccount(user);
+      ok = (await verifyPassword(acct?.pw ?? null, pw)) && !!acct && !acct.disabled;
+      if (ok) {
+        who = acct!.name;
+        await repo.touchLogin(who);
+      }
+    }
+  }
+  if (!ok) {
     await recordFail(env, key);
     return fail(401, 'Wrong name or password.');
   }
   await clearFails(env, key);
-  const cookie = cookieHeader(await signSession(env.SESSION_SECRET, user), SESSION_DAYS * 24 * 3600, secure);
+  const cookie = cookieHeader(await signSession(env.SESSION_SECRET, who), SESSION_DAYS * 24 * 3600, secure);
   return wantsJson
-    ? json({ ok: true, user }, 200, { 'set-cookie': cookie })
+    ? json({ ok: true, user: who }, 200, { 'set-cookie': cookie })
     : new Response(null, { status: 303, headers: { location: next, 'set-cookie': cookie, 'cache-control': 'no-store' } });
 }
 
@@ -686,11 +753,17 @@ export async function handle(req: Request, env: Env): Promise<Response> {
   const secure = url.protocol === 'https:';
   if (p === '/api/health') return json({ ok: true, version: VERSION, maxFileBytes: maxFileBytes(env), cloud: true });
 
+  if (p.startsWith('/api/admin/')) return adminApi(req, env, url);
+
   const users = parseUsers(env.USERS);
   if (!env.SESSION_SECRET || !users.size) return err(500, 'server not configured: set the USERS and SESSION_SECRET secrets');
-  const session = await verifySession(env.SESSION_SECRET, users, parseCookies(req.headers.get('cookie'))[COOKIE]);
+  const session = await verifySession(
+    env.SESSION_SECRET, users, parseCookies(req.headers.get('cookie'))[COOKIE], Date.now(), (name) => new Repo(env.DB).accountActive(name),
+  );
   const clearCookie = cookieHeader('', 0, secure);
 
+  const link = /^\/(invite|reset)\/([A-Za-z0-9_-]{1,100})$/.exec(p);
+  if (link) return invitePages(req, env, link[1] as 'invite' | 'reset', link[2], secure);
   if (p === '/logout') return new Response(null, { status: 303, headers: { location: '/login', 'set-cookie': clearCookie, 'cache-control': 'no-store' } });
   if (p === '/login') {
     if (req.method === 'POST') return login(req, env, users, secure);
@@ -713,7 +786,7 @@ export async function handle(req: Request, env: Env): Promise<Response> {
       if (method !== req.method) continue;
       const m = re.exec(p);
       if (m) {
-        res = await h({ req, env, url, p: m.slice(1), user: session.user, repo });
+        res = await h({ req, env, url, p: m.slice(1), user: session.user, admin: users.has(session.user), repo });
         break;
       }
     }

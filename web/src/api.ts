@@ -60,6 +60,8 @@ export interface AppConfig {
   comfyUrl: string; canReveal: boolean; storage?: 'local' | 's3'; authRequired?: boolean;
   /** cloud Worker backend (see cloud/mode.ts): the browser hashes, probes and makes the previews itself */
   cloud?: boolean; mode?: string;
+  /** Cloud: false for members who may not create / rename / delete boards or paste between boards. Missing = admin (local app). */
+  admin?: boolean;
 }
 /** What the browser reports in cloud mode when it completes an upload (see cloud/cloudUpload.ts). */
 export interface CloudMeta {
@@ -96,7 +98,7 @@ export const api = {
         version: i.version, updatedAt: i.updatedAt,
       })),
       deletes,
-    }, keepalive)).then((r) => j<{ ok: true; rejected: string[] }>(r)),
+    }, keepalive)).then((r) => j<{ ok: true; rejected: string[]; forbidden?: string[] }>(r)),
   mediaStatus: (ids: string[]) => fetch(`/api/media?ids=${ids.join(',')}`, { cache: 'no-store' }).then((r) => j<{ media: MediaDto[] }>(r)).then((r) => r.media),
   mediaInfo: (id: string) => fetch(`/api/media/${id}/info`, { cache: 'no-store' }).then((r) => j<MediaInfo>(r)),
   document: (id: string, version?: string) =>

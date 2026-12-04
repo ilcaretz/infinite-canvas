@@ -3,6 +3,8 @@ import { extOf } from './files';
 import { boardStore, type BoardStore } from './store';
 import type { Item, ServerItem } from './types';
 import { watchProcessing } from './uploads';
+import { toast } from './Toast';
+import { ONLY_ADMIN_PASTE } from './boardClipboard';
 
 const SAVE_DEBOUNCE_MS = 300;
 const POLL_MS = 5000;
@@ -137,9 +139,20 @@ export class BoardSync {
     this.inflight = true;
     const boardId = this.boardId;
     try {
-      await api.saveItems(boardId, ups, dels, keepalive);
+      const res = await api.saveItems(boardId, ups, dels, keepalive);
       if (boardId !== this.boardId) return;
+      const forbidden = res?.forbidden ?? [];
+      if (forbidden.length) {
+        // The server refused these (media the user may not use here): drop them silently, no undo entry.
+        for (const id of forbidden) {
+          this.dirty.delete(id);
+          this.saved.delete(id);
+        }
+        this.store.applyRemote([], forbidden);
+        toast(ONLY_ADMIN_PASTE);
+      }
       for (const it of ups) {
+        if (forbidden.includes(it.id)) continue;
         this.saved.set(it.id, { version: it.version, mediaId: it.mediaId ?? null });
         const cur = this.store.getState().items[it.id];
         if (cur && cur.version === it.version) this.dirty.delete(it.id);

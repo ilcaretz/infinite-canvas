@@ -65,7 +65,7 @@ describe('items', () => {
   it('PUT then GET round trip, last write wins, deletes go to the trash list', async () => {
     const b = (await api('POST', '/api/boards', { name: 'x' })).body.board;
     const put = await api('PUT', `/api/boards/${b.id}/items`, { upserts: [item('i1'), item('i2', { x: 5 }), { id: 'bad', kind: 'nope' }] });
-    expect(put.body).toEqual({ ok: true, rejected: [] });
+    expect(put.body).toEqual({ ok: true, rejected: [], forbidden: [] });
     let g = (await api('GET', `/api/boards/${b.id}`)).body;
     expect(g.items).toHaveLength(2);
     const i1 = g.items.find((i: { id: string }) => i.id === 'i1');
@@ -94,7 +94,7 @@ describe('items', () => {
   it('handles more than 100 items in one PUT (D1 100-parameter limit)', async () => {
     const b = (await api('POST', '/api/boards', { name: 'x' })).body.board;
     const many = Array.from({ length: 250 }, (_, i) => item(`m${i}`));
-    expect((await api('PUT', `/api/boards/${b.id}/items`, { upserts: many })).body).toEqual({ ok: true, rejected: [] });
+    expect((await api('PUT', `/api/boards/${b.id}/items`, { upserts: many })).body).toEqual({ ok: true, rejected: [], forbidden: [] });
     expect((await api('GET', `/api/boards/${b.id}`)).body.items).toHaveLength(250);
   });
 

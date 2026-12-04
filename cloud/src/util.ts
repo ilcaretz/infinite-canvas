@@ -63,3 +63,14 @@ export async function readJson(req: Request): Promise<Record<string, unknown>> {
     return {};
   }
 }
+
+/** Form post (urlencoded) or JSON body as a plain object; {} when unreadable. */
+export async function readForm(req: Request): Promise<Record<string, unknown>> {
+  const ct = req.headers.get('content-type') ?? '';
+  try {
+    if (ct.includes('json')) return await readJson(req);
+    return Object.fromEntries(new URLSearchParams(await req.text()));
+  } catch {
+    return {};
+  }
+}

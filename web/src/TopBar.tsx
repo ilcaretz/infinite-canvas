@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, type TrashItem } from './api';
+import { isAdminConfig } from './boardClipboard';
+import { getConfig } from './comfy';
 import { timeAgo } from './format';
 import { boardStore } from './store';
 import { boardSync } from './sync';
@@ -24,6 +26,10 @@ async function goTo(path: string) {
 
 function BoardMenu({ boardId, boardName }: { boardId: string; boardName: string }) {
   const [open, setOpen] = useState(false);
+  const [admin, setAdmin] = useState(true); // missing flag (local app) = admin
+  useEffect(() => {
+    void getConfig().then((c) => setAdmin(isAdminConfig(c)));
+  }, []);
   const [boards, setBoards] = useState<BoardInfo[]>([]);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState('');
@@ -175,22 +181,24 @@ function BoardMenu({ boardId, boardName }: { boardId: string; boardName: string 
                 <button className="bm-name" onClick={() => (b.id === boardId ? setOpen(false) : void goTo(`/b/${b.id}`))}>
                   {b.name}
                 </button>
-                <button className="bm-x" title="Delete board" onClick={() => void remove(b)}>×</button>
+                {admin && <button className="bm-x" title="Delete board" onClick={() => void remove(b)}>×</button>}
               </div>
             ))}
           </div>
           <div className="bm-sep" />
-          <button className="bm-act" onClick={() => void create()}>New board</button>
-          <button
-            className="bm-act"
-            onClick={() => {
-              setDraft(boardName);
-              setRenaming(true);
-              setOpen(false);
-            }}
-          >
-            Rename this board
-          </button>
+          {admin && <button className="bm-act" onClick={() => void create()}>New board</button>}
+          {admin && (
+            <button
+              className="bm-act"
+              onClick={() => {
+                setDraft(boardName);
+                setRenaming(true);
+                setOpen(false);
+              }}
+            >
+              Rename this board
+            </button>
+          )}
           <button className="bm-act" onClick={() => { setError(''); setView('trash'); void loadTrash(); }}>
             Trash ({trash?.length ?? 0})
           </button>
