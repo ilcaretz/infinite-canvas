@@ -25,10 +25,20 @@ export interface VersionRow { id: string; mediaId: string; key: string; createdA
 export interface UploadRow {
   id: string; filename: string; size: number; mime: string; sha256: string; originalKey: string; uploadId: string | null; uploadedBy: string; createdAt: number;
 }
+export interface AccountRow { name: string; email: string; pw: string; createdAt: number; lastLoginAt: number | null; disabled: number }
+export interface InviteRow {
+  id: string; codeHash: string; kind: string; email: string; boardId: string | null; name: string;
+  createdAt: number; expiresAt: number; usedAt: number | null; usedBy: string | null; canceledAt: number | null; boardName: string;
+}
 export type ItemUpsert = Omit<ItemRow, 'boardId' | 'deletedAt'>;
 
 /** D1 allows 100 bound parameters per statement. */
 const IN_MAX = 90;
+
+/** SQL test (needs 3 bound names): the user uploaded the media, was granted it, or it sits on a board they belong to. */
+const VISIBLE = `(m.uploadedBy=? OR EXISTS (SELECT 1 FROM media_grants g WHERE g.mediaId=m.id AND g.name=?)
+  OR EXISTS (SELECT 1 FROM items i JOIN board_members bm ON bm.boardId=i.boardId WHERE i.mediaId=m.id AND bm.name=?))`;
+const INVITE_SELECT = `SELECT i.*, COALESCE(b.name,'') boardName FROM invites i LEFT JOIN boards b ON b.id=i.boardId`;
 
 /** All SQL lives here. Keys stored in the DB are R2 object keys. */
 export class Repo {
@@ -56,6 +66,9 @@ export class Repo {
   // ---- boards ----
   listBoards() {
     return this.all<BoardRow>('SELECT * FROM boards ORDER BY updatedAt DESC');
+  }
+  listBoardsFor(name: string) {
+    return this.all<BoardRow>('SELECT b.* FROM boards b JOIN board_members m ON m.boardId=b.id WHERE m.name=? ORDER BY b.updatedAt DESC', name);
   }
   getBoard(id: string) {
     return this.first<BoardRow>('SELECT * FROM boards WHERE id=?', id);
@@ -127,6 +140,33 @@ export class Repo {
   }
   async existingMediaIds(ids: string[]): Promise<Set<string>> {
     return new Set((await this.byIds<{ id: string }>('media', 'id', ids, 'id')).map((r) => r.id));
+  }
+  canSeeMedia(name: string, id: string) {
+    return this.first<{ x: number }>(`SELECT 1 x FROM media m WHERE m.id=? AND ${VISIBLE}`, id, name, name, name).then((r) => !!r);
+  }
+  /** The ids (of `ids`) this user may see. */
+  async visibleMediaIds(name: string, ids: string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (const c of chunks(ids, IN_MAX)) {
+      for (const r of await this.all<{ id: string }>(`SELECT m.id FROM media m WHERE m.id IN (${c.map(() => '?').join(',')}) AND ${VISIBLE}`, ...c, name, name, name)) out.add(r.id);
+    }
+    return out;
+  }
+  /** True when an R2 key is the preview / thumb / poster of media the user may see. */
+  canSeeFile(name: string, key: string) {
+    return this.first<{ x: number }>(
+      `SELECT 1 x FROM media m WHERE (m.previewKey=? OR m.thumbKey=? OR m.posterKey=?) AND ${VISIBLE}`, key, key, key, name, name, name).then((r) => !!r);
+  }
+  async grantMedia(mediaId: string, name: string) {
+    await this.st('INSERT OR IGNORE INTO media_grants (mediaId,name) VALUES (?,?)', mediaId, name).run();
+  }
+  /** Of `ids`, those already used by an item (any state) of this board. */
+  async mediaOnBoard(boardId: string, ids: string[]): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (const c of chunks(ids, IN_MAX)) {
+      for (const r of await this.all<{ mediaId: string }>(`SELECT DISTINCT mediaId FROM items WHERE boardId=? AND mediaId IN (${c.map(() => '?').join(',')})`, boardId, ...c)) out.add(r.mediaId);
+    }
+    return out;
   }
   async insertMedia(m: Omit<MediaRow, 'status' | 'error' | 'createdAt'> & { status?: string }) {
     const cols = Object.keys(m).concat(['createdAt']);
@@ -278,5 +318,104 @@ export class Repo {
     const keys = [m.originalKey, m.previewKey, m.thumbKey, m.posterKey, ...(await this.listVersions(id)).map((v) => v.key)].filter((k): k is string => !!k);
     await this.db.batch([this.st('DELETE FROM document_versions WHERE mediaId=?', id), this.st('DELETE FROM media WHERE id=?', id)]);
     return keys;
+  }
+
+  // ---- members ----
+  isMember(boardId: string, name: string) {
+    return this.first<{ x: number }>('SELECT 1 x FROM board_members WHERE boardId=? AND name=?', boardId, name).then((r) => !!r);
+  }
+  async addMember(boardId: string, name: string) {
+    await this.st('INSERT OR IGNORE INTO board_members (boardId,name,addedAt) VALUES (?,?,?)', boardId, name, Date.now()).run();
+  }
+  removeMember(boardId: string, name: string) {
+    return this.changes('DELETE FROM board_members WHERE boardId=? AND name=?', boardId, name);
+  }
+  allMembers() {
+    return this.all<{ boardId: string; name: string }>('SELECT boardId, name FROM board_members ORDER BY addedAt, rowid');
+  }
+  async itemCounts(): Promise<Map<string, number>> {
+    return new Map((await this.all<{ boardId: string; c: number }>('SELECT boardId, COUNT(*) c FROM items WHERE deletedAt IS NULL GROUP BY boardId')).map((r) => [r.boardId, r.c]));
+  }
+
+  // ---- accounts ----
+  getAccount(name: string) {
+    return this.first<AccountRow>('SELECT * FROM accounts WHERE name=?', name);
+  }
+  getAccountByEmail(email: string) {
+    return this.first<AccountRow>('SELECT * FROM accounts WHERE email=?', email);
+  }
+  listAccounts() {
+    return this.all<AccountRow>('SELECT * FROM accounts ORDER BY createdAt, name');
+  }
+  accountActive(name: string) {
+    return this.first<{ x: number }>('SELECT 1 x FROM accounts WHERE name=? AND disabled=0', name).then((r) => !!r);
+  }
+  async createAccount(a: { name: string; email: string; pw: string }) {
+    await this.st('INSERT INTO accounts (name,email,pw,createdAt,lastLoginAt,disabled) VALUES (?,?,?,?,NULL,0)', a.name, a.email, a.pw, Date.now()).run();
+  }
+  async touchLogin(name: string) {
+    await this.st('UPDATE accounts SET lastLoginAt=? WHERE name=?', Date.now(), name).run();
+  }
+  async updateAccount(name: string, patch: { disabled?: boolean; email?: string }) {
+    if (patch.disabled !== undefined) await this.st('UPDATE accounts SET disabled=? WHERE name=?', patch.disabled ? 1 : 0, name).run();
+    if (patch.email !== undefined) await this.st('UPDATE accounts SET email=? WHERE name=?', patch.email, name).run();
+  }
+  /** Removes the account, its memberships, grants and unused invites / resets. Content it made stays. */
+  async deleteAccount(a: AccountRow) {
+    await this.db.batch([
+      this.st('DELETE FROM board_members WHERE name=?', a.name),
+      this.st('DELETE FROM media_grants WHERE name=?', a.name),
+      this.st("DELETE FROM invites WHERE usedAt IS NULL AND ((kind='reset' AND name=?) OR email=?)", a.name, a.email),
+      this.st('DELETE FROM accounts WHERE name=?', a.name),
+    ]);
+  }
+
+  // ---- invites (kind 'invite' | 'reset') ----
+  getInvite(id: string) {
+    return this.first<InviteRow>(`${INVITE_SELECT} WHERE i.id=?`, id);
+  }
+  getInviteByHash(hash: string) {
+    return this.first<InviteRow>(`${INVITE_SELECT} WHERE i.codeHash=?`, hash);
+  }
+  listInvites(limit = 200) {
+    return this.all<InviteRow>(`${INVITE_SELECT} ORDER BY i.createdAt DESC, i.rowid DESC LIMIT ?`, limit);
+  }
+  async createInvite(i: { kind: string; codeHash: string; email: string; boardId: string | null; name: string; expiresAt: number }): Promise<string> {
+    const id = crypto.randomUUID();
+    await this.st(
+      'INSERT INTO invites (id,codeHash,kind,email,boardId,name,createdAt,expiresAt) VALUES (?,?,?,?,?,?,?,?)',
+      id, i.codeHash, i.kind, i.email, i.boardId, i.name, Date.now(), i.expiresAt).run();
+    return id;
+  }
+  async setInviteCode(id: string, codeHash: string, expiresAt: number) {
+    await this.st('UPDATE invites SET codeHash=?, expiresAt=? WHERE id=?', codeHash, expiresAt, id).run();
+  }
+  async cancelInvite(id: string) {
+    await this.st('UPDATE invites SET canceledAt=? WHERE id=? AND canceledAt IS NULL', Date.now(), id).run();
+  }
+  /** Cancels the still-valid invites for the same person and board (a new one replaces them). */
+  async cancelPendingInvites(email: string, boardId: string) {
+    const now = Date.now();
+    await this.st("UPDATE invites SET canceledAt=? WHERE kind='invite' AND email=? AND boardId=? AND usedAt IS NULL AND canceledAt IS NULL AND expiresAt>=?", now, email, boardId, now).run();
+  }
+  async cancelPendingResets(name: string) {
+    const now = Date.now();
+    await this.st("UPDATE invites SET canceledAt=? WHERE kind='reset' AND name=? AND usedAt IS NULL AND canceledAt IS NULL AND expiresAt>=?", now, name, now).run();
+  }
+  /** One atomic step: account + membership + invite marked used. Throws on a UNIQUE clash (name / email). */
+  async acceptInvite(inviteId: string, a: { name: string; email: string; pw: string }, boardId: string | null) {
+    const now = Date.now();
+    await this.db.batch([
+      this.st('INSERT INTO accounts (name,email,pw,createdAt,lastLoginAt,disabled) VALUES (?,?,?,?,?,0)', a.name, a.email, a.pw, now, now),
+      ...(boardId ? [this.st('INSERT OR IGNORE INTO board_members (boardId,name,addedAt) VALUES (?,?,?)', boardId, a.name, now)] : []),
+      this.st('UPDATE invites SET usedAt=?, usedBy=? WHERE id=?', now, a.name, inviteId),
+    ]);
+  }
+  async acceptReset(inviteId: string, name: string, pw: string) {
+    const now = Date.now();
+    await this.db.batch([
+      this.st('UPDATE accounts SET pw=?, lastLoginAt=? WHERE name=?', pw, now, name),
+      this.st('UPDATE invites SET usedAt=?, usedBy=? WHERE id=?', now, name, inviteId),
+    ]);
   }
 }

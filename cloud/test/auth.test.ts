@@ -33,7 +33,7 @@ describe('auth', () => {
     const w = await makeWorld();
     for (const u of ['alice', 'bob']) {
       const cookie = await loginAs(w, u);
-      expect(await (await call(w, 'GET', '/api/me', { cookie })).json()).toEqual({ user: u });
+      expect(await (await call(w, 'GET', '/api/me', { cookie })).json()).toEqual({ user: u, admin: true });
     }
   });
 

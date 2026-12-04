@@ -16,3 +16,6 @@ docs/*claude_test*
 docs/PROMPT_board_lite_fashion.md
 *.log
 .wrangler
+
+manager/.env.local
+manager/records/

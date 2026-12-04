@@ -13,6 +13,8 @@ export interface Env {
   S3_ENDPOINT: string;
   S3_ACCESS_KEY_ID: string;
   S3_SECRET_ACCESS_KEY: string;
+  /** Bearer key of the local manager (/api/admin/*). Missing or shorter than 32 chars: those routes answer 404. */
+  ADMIN_TOKEN?: string;
   /** Tests only: replaces global fetch for S3 API calls (multipart) and for from-url downloads. */
   TEST_FETCH?: typeof fetch;
 }
