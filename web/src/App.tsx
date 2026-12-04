@@ -91,7 +91,8 @@ const storedClip = (): BoardClip | null => {
 /** Copy the selected items: payload in localStorage, marker text on the system clipboard (set by the caller). Null = nothing copyable. */
 function copySelectionClip(): BoardClip | null {
   const st = boardStore.getState();
-  const clip = buildClip([...st.selection].map((id) => st.items[id]).filter(Boolean), st.boardId, newId(), Date.now());
+  // a copied group carries everything inside it (nested groups included), like dragging it does
+  const clip = buildClip(moveSet(st.selection, st.items).map((id) => st.items[id]).filter(Boolean), st.boardId, newId(), Date.now());
   if (!clip) return null;
   try {
     localStorage.setItem(CLIP_KEY, JSON.stringify(clip));
@@ -373,7 +374,7 @@ export default function App() {
   const duplicateSelection = useCallback(() => {
     const st = boardStore.getState();
     const copies: Item[] = [];
-    for (const id of st.selection) {
+    for (const id of moveSet(st.selection, st.items)) { // a group brings its contents
       const it = st.items[id];
       if (!it || (it.kind !== 'text' && it.kind !== 'group' && it.kind !== 'draw' && !it.mediaId)) continue;
       copies.push({ ...it, id: newId(), x: it.x + 24, y: it.y + 24, version: 1, updatedAt: Date.now() });
