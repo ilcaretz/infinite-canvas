@@ -165,7 +165,8 @@ function ViewerBody({ item, onClose, onNav, startMs }: {
   const vid = () => (isVideo ? (mediaRef.current as HTMLVideoElement | null) : null);
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(true);
-  const [muted, setMuted] = useState(true);
+  // Viewer (right-click Open / Enter) plays with sound; board videos (double-click) stay muted.
+  const [muted, setMuted] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -331,6 +332,17 @@ function ViewerBody({ item, onClose, onNav, startMs }: {
               loop={loop}
               playsInline
               draggable={false}
+              onCanPlay={(e) => {
+                // autoplay with sound can be refused by the browser: then start muted (the 🔇 button turns it on)
+                const v = e.currentTarget;
+                if (v.paused && !v.muted && startMs == null && v.currentTime === 0) {
+                  v.play().catch(() => {
+                    v.muted = true;
+                    setMuted(true);
+                    v.play().catch(() => {});
+                  });
+                }
+              }}
               onLoadedMetadata={(e) => {
                 const v = e.currentTarget;
                 setDuration(v.duration);
