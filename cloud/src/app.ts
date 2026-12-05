@@ -18,7 +18,7 @@ import {
 
 export const VERSION = '0.2.0-cloud';
 const TRASH_DAYS = 30;
-const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group', 'draw']);
+const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group', 'draw', 'note']);
 const MEDIA_KINDS = new Set(['image', 'video', 'audio', 'document', 'file']);
 const MAX_COMMENT = 8000;
 /** Redirects to presigned URLs may be cached by the browser for this long (the signed URL lives >= 10 more minutes). */

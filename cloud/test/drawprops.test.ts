@@ -56,3 +56,12 @@ describe('draw items over the API', () => {
     expect(again.props.pts).toHaveLength(20000);
   });
 });
+
+describe('cleanProps note', () => {
+  it('sanitises note props', () => {
+    expect(P('note', { text: 'hi', color: 'hsl(0, 95%, 72%)', size: 36, junk: 1 })).toEqual({ text: 'hi', color: 'hsl(0, 95%, 72%)', size: 36 });
+    expect(P('note', null)).toBeNull();
+    expect(P('note', {})).toEqual({ text: '', color: 'hsl(50, 95%, 72%)', size: 24 });
+    expect(P('note', { size: 9999 }).size).toBe(600);
+  });
+});
