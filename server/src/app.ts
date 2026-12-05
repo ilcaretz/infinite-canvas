@@ -53,7 +53,7 @@ function defaultReveal(abs: string) {
 
 /** Style of a text / group item, sanitised per kind; other kinds carry none. */
 export function cleanProps(kind: string, raw: unknown): string | null {
-  if (kind !== 'text' && kind !== 'group' && kind !== 'draw' && kind !== 'document') return null;
+  if (kind !== 'text' && kind !== 'group' && kind !== 'draw' && kind !== 'document' && kind !== 'note') return null;
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return kind === 'draw' ? cleanDraw({}) : null;
   const r = raw as Record<string, unknown>;
   const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
@@ -64,7 +64,11 @@ export function cleanProps(kind: string, raw: unknown): string | null {
     return JSON.stringify({ page: Math.min(100000, Math.max(1, Math.round(r.page))) });
   }
   const out: Record<string, unknown> = {};
-  if (kind === 'text') {
+  if (kind === 'note') {
+    out.text = str(r.text, 50000) ?? '';
+    out.color = str(r.color, 32) || 'hsl(50, 95%, 72%)';
+    out.size = fin(r.size, 6, 600) ?? 24;
+  } else if (kind === 'text') {
     out.text = str(r.text, 50000) ?? '';
     if (typeof r.size === 'number' && Number.isFinite(r.size)) out.size = Math.min(2000, Math.max(1, r.size));
     const color = str(r.color, 32);
@@ -109,7 +113,7 @@ export function parseProps(s: string | null): unknown {
   try { return JSON.parse(s); } catch { return null; }
 }
 
-const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group', 'draw']);
+const ITEM_KINDS = new Set(['image', 'video', 'audio', 'document', 'file', 'text', 'group', 'draw', 'note']);
 const MIME_BY_KEY_EXT: Record<string, string> = {
   webp: 'image/webp', mp4: 'video/mp4', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', m4a: 'audio/mp4', pdf: 'application/pdf',
 };

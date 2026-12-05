@@ -2,7 +2,7 @@
 // previews in step 4).
 // `text`, `group` and `draw` have no media: their style lives in `props` (TextProps / GroupProps / DrawProps).
 // A `document` with props.page = n is one page of a PDF (shares the PDF's mediaId).
-export type ItemKind = 'image' | 'video' | 'audio' | 'document' | 'file' | 'text' | 'group' | 'draw';
+export type ItemKind = 'image' | 'video' | 'audio' | 'document' | 'file' | 'text' | 'group' | 'draw' | 'note';
 export type MediaStatus = 'processing' | 'ready' | 'failed';
 
 export interface Item {

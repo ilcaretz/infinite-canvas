@@ -45,6 +45,18 @@ afterAll(async () => {
   fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
+describe('cleanProps note', () => {
+  it('sanitises note props', () => {
+    expect(P('note', { text: 'hi', color: 'hsl(0, 95%, 72%)', size: 36, junk: 1 })).toEqual({ text: 'hi', color: 'hsl(0, 95%, 72%)', size: 36 });
+    expect(P('note', null)).toBeNull();
+    expect(P('note', {})).toEqual({ text: '', color: 'hsl(50, 95%, 72%)', size: 24 });
+    expect(P('note', { text: 'x'.repeat(60000), color: 'c'.repeat(99), size: 9999 })).toMatchObject({ color: 'c'.repeat(32), size: 600 });
+    expect(P('note', { text: 'x'.repeat(60000) }).text).toHaveLength(50000);
+    expect(P('note', { size: 1 }).size).toBe(6);
+    expect(P('note', { size: NaN }).size).toBe(24);
+  });
+});
+
 describe('draw items over the API', () => {
   it('saves, reloads, forces mediaId null, and trash/restore keeps props', async () => {
     const boardId = (await ctx.app.inject({ method: 'POST', url: '/api/boards', payload: { name: 'D' } })).json().board.id;

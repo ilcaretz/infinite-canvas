@@ -23,10 +23,11 @@ interface Props {
   color: string;
   onTool: (t: DrawToolId | null) => void;
   onColor: (c: string) => void;
+  onNote: () => void;
 }
 
 /** Small pill at the bottom centre: tool toggle(s) + colour swatches. Picking a colour turns the pen on. */
-export function DrawBar({ tool, color, onTool, onColor }: Props) {
+export function DrawBar({ tool, color, onTool, onColor, onNote }: Props) {
   return (
     <div className="drawbar" onPointerDown={(e) => e.stopPropagation()}>
       {TOOLS.map((t) => (
@@ -43,6 +44,28 @@ export function DrawBar({ tool, color, onTool, onColor }: Props) {
           {t.icon}
         </button>
       ))}
+      <button
+        type="button"
+        className="drawbar-tool drawbar-note"
+        title="Note: add a sticky note (N)"
+        aria-label="Note: add a sticky note (N)"
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={onNote}
+      >
+        {/* stack of yellow sticky notes: back sheet tilted, front sheet with a curled bottom-right corner */}
+        <svg viewBox="0 0 32 32" aria-hidden="true">
+          <defs>
+            <linearGradient id="note-front" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stopColor="#ffe9a3" />
+              <stop offset="1" stopColor="#f5c95c" />
+            </linearGradient>
+          </defs>
+          <rect x="7" y="4" width="20" height="20" rx="1.5" fill="#e8b94a" transform="rotate(10 17 14)" />
+          <path d="M5 7.5h19.5v14.5l-5.5 5.5H5z" fill="url(#note-front)" />
+          <path d="M24.5 22l-5.5 5.5c.4-2.6 1.6-4.6 5.5-5.5z" fill="#d9a63a" />
+          <path d="M5 7.5h19.5v2.5H5z" fill="#000" opacity="0.06" />
+        </svg>
+      </button>
       <span className="drawbar-sep" />
       {DRAW_COLORS.map((c) => (
         <button

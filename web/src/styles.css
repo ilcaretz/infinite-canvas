@@ -705,6 +705,19 @@ button.board-name:hover { background: #26262c; }
 /* ---- text items: drawn straight on the board, transparent ---- */
 .item.item-text { background: transparent; box-shadow: none; }
 .item-text.editing { outline: calc(1px / var(--z)) dashed var(--accent); }
+.item.item-note { background: transparent; box-shadow: none; }
+.item-note.editing { outline: calc(1px / var(--z)) dashed var(--accent); }
+.note-box {
+  width: 100%; height: 100%; box-sizing: border-box; padding: 14px; overflow: hidden;
+  color: #1b1b1f; line-height: 1.25; border-radius: 4px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal;
+}
+.note-view { min-height: 1.25em; }
+.note-edit {
+  display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; outline: 0; resize: none; overflow: hidden;
+  background: transparent; color: inherit; font: inherit; line-height: inherit; white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: text; -webkit-user-select: text; cursor: text;
+}
 .text-box { white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .text-view { min-height: 1.2em; }
 .text-edit { display: grid; user-select: text; -webkit-user-select: text; cursor: text; }
@@ -928,6 +941,9 @@ button.board-name:hover { background: #26262c; }
 .drawbar-tool:hover { background: #2a2a31; color: var(--text); }
 .drawbar-tool.on { background: var(--accent); color: #fff; }
 .drawbar-tool svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.drawbar-note { width: 36px; height: 36px; border-radius: 10px; }
+.drawbar-note svg { width: 28px; height: 28px; stroke: none; filter: drop-shadow(0 2px 2px rgba(0, 0, 0, 0.45)); transition: transform 0.12s; }
+.drawbar-note:hover svg { transform: translateY(-2px) rotate(-3deg); }
 .drawbar-sep { width: 1px; height: 18px; background: var(--panel-border); margin: 0 2px; }
 .drawbar-swatch {
   width: 20px;
