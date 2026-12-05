@@ -12,6 +12,7 @@ import { getPdfDoc } from './pdfDoc';
 import { collapsePdfGroup } from './pdfExpand';
 import { pageNo, pdfUrlOf } from './pdfLogic';
 import { TEXT_LINE_HEIGHT, textProps } from './textLogic';
+import { effectiveZ, noteProps } from './noteLogic';
 import { frameIndex, safeFps, totalFrames } from './viewerLogic';
 
 interface Props {
@@ -567,6 +568,55 @@ function TextItemBody({ item, editing, onEditDone }: { item: Item; editing: bool
   );
 }
 
+/** Sticky note: fixed box, coloured card; the text is clipped (no auto height). */
+function NoteItemBody({ item, editing, onEditDone }: { item: Item; editing: boolean; onEditDone?: (id: string, value: string) => void }) {
+  const p = noteProps(item.props);
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState(p.text);
+  const done = useRef(false);
+  useEffect(() => {
+    if (!editing) return;
+    done.current = false;
+    setDraft(p.text);
+    const t = areaRef.current;
+    if (t) {
+      t.focus();
+      t.setSelectionRange(t.value.length, t.value.length);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing]);
+  const finish = () => {
+    if (done.current) return;
+    done.current = true;
+    onEditDone?.(item.id, draft);
+  };
+  return (
+    <div className="note-box" style={{ background: p.color, fontSize: p.size }}>
+      {editing ? (
+        <textarea
+          ref={areaRef}
+          className="note-edit"
+          data-nodrag
+          value={draft}
+          spellCheck={false}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={finish}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              finish();
+              e.currentTarget.blur();
+            }
+          }}
+        />
+      ) : (
+        <div className="note-view">{p.text}</div>
+      )}
+    </div>
+  );
+}
+
 /** Scribble: smooth stroke in the item's own box; click-through except on the stroke itself. */
 function DrawBody({ item }: { item: Item }) {
   const p = drawProps(item.props);
@@ -740,6 +790,17 @@ function ItemViewImpl({ item, selected, live, lod, upload, showSource, opened = 
         style={{ transform: `translate(${item.x}px, ${item.y}px)`, width: item.w, zIndex: item.z }}
       >
         <TextItemBody item={item} editing={editing} onEditDone={onEditDone} />
+      </div>
+    );
+  }
+  if (item.kind === 'note') {
+    return (
+      <div
+        className={`item item-note${selected ? ' selected' : ''}${editing ? ' editing' : ''}`}
+        data-item-id={item.id}
+        style={{ transform: `translate(${item.x}px, ${item.y}px)`, width: item.w, height: item.h, zIndex: effectiveZ(item) }}
+      >
+        <NoteItemBody item={item} editing={editing} onEditDone={onEditDone} />
       </div>
     );
   }

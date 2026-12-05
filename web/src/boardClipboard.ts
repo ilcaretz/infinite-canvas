@@ -19,7 +19,7 @@ export function cleanItem(it: Item): Item {
 /** Clipboard payload for the selected items (media still uploading and empty texts are skipped). Null when nothing is copyable. */
 export function buildClip(items: Item[], boardId: string, id: string, now: number): BoardClip | null {
   const list = items
-    .filter((it) => it.kind === 'group' || it.kind === 'text' || it.kind === 'draw' || !!it.mediaId)
+    .filter((it) => it.kind === 'group' || it.kind === 'text' || it.kind === 'draw' || it.kind === 'note' || !!it.mediaId)
     .map(cleanItem);
   if (!list.length) return null;
   return { v: 1, id, boardId, copiedAt: now, items: list };

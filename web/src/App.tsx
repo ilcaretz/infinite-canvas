@@ -15,6 +15,8 @@ import {
 } from './groupLogic';
 import { TEXT_DEFAULT, TEXT_DEFAULT_W, estimateTextHeight, resizeText, textName, textProps } from './textLogic';
 import { TextToolbar } from './TextToolbar';
+import { NoteToolbar } from './NoteToolbar';
+import { NOTE_DEFAULT, NOTE_DEFAULT_W, NOTE_DEFAULT_H, NOTE_MIN, noteColorName, noteName, noteProps } from './noteLogic';
 import {
   boundsOf, fitBounds, gridLayout, normalizeWheelDelta, rectFromPoints, rectsIntersect, resizeBox,
   scaleRectInBox, screenToWorld, wheelZoomFactor, zoomAt,
@@ -329,7 +331,7 @@ export default function App() {
   const editingRef = useRef<string | null>(null);
   editingRef.current = editingId;
 
-  const blankItem = (kind: 'text' | 'group', r: { x: number; y: number; w: number; h: number }, name: string, props: unknown): Item => ({
+  const blankItem = (kind: 'text' | 'group' | 'note', r: { x: number; y: number; w: number; h: number }, name: string, props: unknown): Item => ({
     id: newId(), kind, x: r.x, y: r.y, w: r.w, h: r.h, z: 0, version: 1, updatedAt: Date.now(),
     name, ext: '', mime: '', sizeBytes: 0, src: null, durationMs: null, props,
   });
@@ -337,6 +339,14 @@ export default function App() {
   /** New text item at `at` (its top-left), straight into edit mode. */
   const createText = useCallback((at: Vec) => {
     const it = blankItem('text', { x: at.x, y: at.y, w: TEXT_DEFAULT_W, h: estimateTextHeight('', TEXT_DEFAULT.size) }, '', { ...TEXT_DEFAULT });
+    boardStore.addItems([it]);
+    setEditingId(it.id);
+  }, []);
+
+  /** New sticky note centred on `at`, straight into edit mode. */
+  const createNote = useCallback((at: Vec) => {
+    setDrawTool(null);
+    const it = blankItem('note', { x: at.x - NOTE_DEFAULT_W / 2, y: at.y - NOTE_DEFAULT_H / 2, w: NOTE_DEFAULT_W, h: NOTE_DEFAULT_H }, 'Note', { ...NOTE_DEFAULT });
     boardStore.addItems([it]);
     setEditingId(it.id);
   }, []);
@@ -362,6 +372,10 @@ export default function App() {
       if (value !== textProps(it.props).text) {
         boardStore.edit('text', { [id]: { props: { ...textProps(it.props), text: value }, name: textName(value) } });
       }
+    } else if (it.kind === 'note') {
+      if (value !== noteProps(it.props).text) { // empty notes are kept
+        boardStore.edit('text', { [id]: { props: { ...noteProps(it.props), text: value }, name: noteName(value) } });
+      }
     } else if (it.kind === 'group') {
       const title = value.trim() || groupProps(it.props).title;
       if (title !== groupProps(it.props).title) {
@@ -376,7 +390,7 @@ export default function App() {
     const copies: Item[] = [];
     for (const id of moveSet(st.selection, st.items)) { // a group brings its contents
       const it = st.items[id];
-      if (!it || (it.kind !== 'text' && it.kind !== 'group' && it.kind !== 'draw' && !it.mediaId)) continue;
+      if (!it || (it.kind !== 'text' && it.kind !== 'group' && it.kind !== 'draw' && it.kind !== 'note' && !it.mediaId)) continue;
       copies.push({ ...it, id: newId(), x: it.x + 24, y: it.y + 24, version: 1, updatedAt: Date.now() });
     }
     boardStore.addItems(copies);
@@ -422,7 +436,7 @@ export default function App() {
       } else if (e.key === 'Enter' && !ctrl && !e.shiftKey) {
         const sel = [...boardStore.getState().selection];
         const one = sel.length === 1 ? boardStore.getState().items[sel[0]] : undefined;
-        if (one?.kind === 'text') {
+        if (one?.kind === 'text' || one?.kind === 'note') {
           e.preventDefault();
           setEditingId(one.id);
         } else if (one && isViewable(one)) {
@@ -443,7 +457,10 @@ export default function App() {
       } else if (ctrl && k === 'a') {
         e.preventDefault();
         boardStore.selectAll();
-      } else if (e.shiftKey && !ctrl && e.code === 'Digit1') {
+      } else if (!ctrl && !e.altKey && !e.shiftKey && k === 'n') {
+        e.preventDefault();
+        if (!busy && !e.repeat) createNote(viewportCenterWorld());
+      } else if ((!ctrl && !e.altKey && !e.shiftKey && k === 'f') || (e.shiftKey && !ctrl && e.code === 'Digit1')) {
         e.preventDefault();
         fitAll();
       } else if (e.shiftKey && !ctrl && e.code === 'Digit0') {
@@ -495,7 +512,7 @@ export default function App() {
       window.removeEventListener('paste', onPaste);
       window.removeEventListener('copy', onCopy);
     };
-  }, [fitAll, zoom100, cursorWorld, duplicateSelection]);
+  }, [fitAll, zoom100, cursorWorld, duplicateSelection, createNote, viewportCenterWorld]);
 
   // Context menu: close on outside press.
   useEffect(() => {
@@ -664,7 +681,9 @@ export default function App() {
           boardStore.transientPatch({ [only[0].id]: { x: g.x, y: g.y, w: g.w, h: g.h } });
           break;
         }
-        const nb = resizeBox(d.box, d.handle, dx, dy, !e.shiftKey); // Shift = free
+        const soloNote = only.length === 1 && only[0].kind === 'note';
+        // Shift = free; a single note is free by default (Shift keeps its aspect)
+        const nb = resizeBox(d.box, d.handle, dx, dy, soloNote ? e.shiftKey : !e.shiftKey, soloNote ? NOTE_MIN : undefined);
         const patches: Record<string, Partial<Item>> = {};
         for (const id in d.before) {
           const it = d.before[id];
@@ -736,7 +755,7 @@ export default function App() {
   /** z that puts an item above every non-group item (groups always render behind). */
   const frontZ = (exceptId?: string) => {
     let m = 0;
-    for (const o of Object.values(boardStore.getState().items)) if (o.kind !== 'group' && o.id !== exceptId) m = Math.max(m, o.z);
+    for (const o of Object.values(boardStore.getState().items)) if (o.kind !== 'group' && o.kind !== 'note' && o.id !== exceptId) m = Math.max(m, o.z);
     return m + 1;
   };
 
@@ -784,6 +803,11 @@ export default function App() {
       boardStore.setSelection([it.id]);
       const z = frontZ(it.id);
       if (it.z < z) boardStore.edit('front', { [it.id]: { z } }); // text editing brings it to the front
+      setEditingId(it.id);
+      return;
+    }
+    if (it?.kind === 'note') {
+      boardStore.setSelection([it.id]);
       setEditingId(it.id);
       return;
     }
@@ -932,6 +956,7 @@ export default function App() {
     : menu.itemId
       ? [
           { label: 'Text', run: () => createText(menu.world) },
+          { label: 'Note', run: () => createNote(menu.world) },
           { label: 'Group', run: () => createGroup(menu.world) },
           isViewable(menuItem)
             ? { label: 'Open', hint: 'Enter', run: () => openViewer(menu.itemId!) }
@@ -953,6 +978,7 @@ export default function App() {
         ]
       : [
           { label: 'Text', run: () => createText(menu.world) },
+          { label: 'Note', run: () => createNote(menu.world) },
           { label: 'Group', run: () => createGroup(menu.world) },
           { label: 'Upload here', run: () => openPicker(menu.world) },
           { label: 'Paste', hint: 'Ctrl+V', run: () => void pasteFromClipboard(menu.world) },
@@ -1039,6 +1065,11 @@ export default function App() {
               const words = t.text.trim() ? t.text.trim().split(/\s+/).length : 0;
               return <RowsPanel rows={[['Type', 'Text'], ['Characters', String(t.text.length)], ['Words', String(words)], ['Font size', `${t.size} px`]]} style={pos} />;
             }
+            if (first.kind === 'note') {
+              const n = noteProps(first.props);
+              const words = n.text.trim() ? n.text.trim().split(/\s+/).length : 0;
+              return <RowsPanel rows={[['Type', 'Note'], ['Colour', noteColorName(n.color)], ['Characters', String(n.text.length)], ['Words', String(words)]]} style={pos} />;
+            }
             if (first.kind === 'draw') {
               return <RowsPanel rows={[['Type', 'Drawing'], ['Colour', drawProps(first.props).color]]} style={pos} />;
             }
@@ -1051,6 +1082,14 @@ export default function App() {
             const left = Math.min(Math.max(8, t0.x * cam.z + cam.x), Math.max(8, size.w - 330));
             const top = Math.max(56, t0.y * cam.z + cam.y - 46);
             return <TextToolbar texts={texts} left={left} top={top} />;
+          })()}
+          {(() => {
+            const notes = [...state.selection].map((id) => state.items[id]).filter((it) => it?.kind === 'note');
+            if (!notes.length || notes.length !== state.selection.size) return null;
+            const n0 = notes[0];
+            const left = Math.min(Math.max(8, n0.x * cam.z + cam.x), Math.max(8, size.w - 200));
+            const top = Math.max(56, n0.y * cam.z + cam.y - 46);
+            return <NoteToolbar notes={notes} left={left} top={top} />;
           })()}
           {selBox.box && (
             <div
@@ -1086,6 +1125,7 @@ export default function App() {
         color={drawColor}
         onTool={setDrawTool}
         onColor={setDrawColor}
+        onNote={() => createNote(viewportCenterWorld())}
       />
 
       <TopBar
